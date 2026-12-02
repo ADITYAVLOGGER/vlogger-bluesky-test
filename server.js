@@ -9809,7 +9809,7 @@ if (
     ) &&
     pathname === "/health"
 ) {
- {
+ 
 
                     sendJson(
                         res,
