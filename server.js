@@ -9801,12 +9801,15 @@ const server =
                 // HEALTH
                 // =================================================
 
-                if (
-                    req.method ===
-                        "GET" &&
-                    pathname ===
-                        "/health"
-                ) {
+                
+if (
+    (
+        req.method === "GET" ||
+        req.method === "HEAD"
+    ) &&
+    pathname === "/health"
+) {
+ {
 
                     sendJson(
                         res,
