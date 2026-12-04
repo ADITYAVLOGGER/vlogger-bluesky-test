@@ -905,8 +905,12 @@ async function fetchSavedBlueskyCreatorPosts(countryCode) {
     }
 
     console.log(
-        `🦋 SAVED CREATOR DISCOVERY | country=${countryCode} | creators=${creators.length} | posts=${unique.size}`
-    );
+    `🐘 SAVED CREATOR DISCOVERY` +
+    ` | country=${countryCode}` +
+    ` | creators=${creators.length}` +
+    ` | statuses=${unique.size}` +
+    ` | creatorNames=${creators.map(c => cleanText(c.creatorHandle || c.creatorId)).join(",")}`
+);
 
     return Array.from(unique.values());
 }
@@ -1904,46 +1908,44 @@ function getCountryQueries(
 
         case "IN":
 
-           return [
+    return [
 
-    // ========================================================
-    // HIGH INTENT — explicit vlog
-    // ========================================================
+        // India-wide vlog discovery
+        "india vlog",
+        "indian vlog",
+        "indian vlogger",
+        "hindi vlog",
+        "भारत vlog",
 
-    "india vlog",
-    "indian vlog",
-    "hindi vlog",
+        // Daily life
+        "day in my life india",
+        "daily life india",
+        "college life india",
+        "indian family vlog",
 
-    // ========================================================
-    // PERSONAL / DAILY LIFE
-    // ========================================================
+        // Regional discovery
+        "delhi vlog",
+        "mumbai vlog",
+        "bangalore vlog",
+        "chennai vlog",
+        "hyderabad vlog",
+        "kolkata vlog",
+        "patna vlog",
+        "bihar vlog",
+        "kerala vlog",
+        "gujarat vlog",
+        "punjabi vlog",
 
-    "day in my life india",
-    "daily life india",
-    "college life india",
+        // Indian language discovery
+        "tamil vlog india",
+        "telugu vlog india",
+        "bengali vlog india",
+        "marathi vlog india",
 
-    // ========================================================
-    // LOCAL CITY DISCOVERY
-    // ========================================================
-
-    "delhi vlog",
-    "mumbai vlog",
-    "bangalore vlog",
-
-    // ========================================================
-    // LOCAL LIFESTYLE
-    // ========================================================
-
-    "street food india",
-    "travel india",
-
-    // ========================================================
-    // NATIVE LANGUAGE DISCOVERY
-    // ========================================================
-
-    "भारत vlog"
-];
-
+        // Lifestyle
+        "street food india",
+        "travel india"
+    ];
 
         // ====================================================
         // JAPAN
@@ -6650,39 +6652,32 @@ function calculateMastodonVlogScore(
 
 const MASTODON_HASHTAGS = {
 
-   IN: [
-
-    // ========================================================
-    // INDIA — COUNTRY SIGNALS
-    // ========================================================
+  IN: [
 
     "india",
     "indiavlog",
     "indianvlogger",
-
-    // ========================================================
-    // INDIA — TRAVEL / FOOD
-    // ========================================================
+    "indian",
+    "dailyvlog",
+    "minivlog",
+    "dayinmylife",
 
     "travelindia",
     "indianfood",
-
-    // ========================================================
-    // MAJOR LOCAL SIGNALS
-    // ========================================================
-
     "delhi",
     "mumbai",
     "bengaluru",
-
-    // ========================================================
-    // REGIONAL DISCOVERY
-    // ========================================================
-
+    "chennai",
+    "hyderabad",
+    "kolkata",
     "kerala",
     "goa",
-    "ranchi",
-    "patna"
+    "patna",
+    "bihar",
+    "punjab",
+    "tamilvlog",
+    "teluguvlog",
+    "hindivlog"
 ],
 
 
@@ -6826,13 +6821,13 @@ function getMastodonHashtags(countryCode) {
     ) {
 
         return [
-            ...new Set(
-                globalTags
-            )
-        ].slice(
-            0,
-            8
-        );
+    ...new Set(
+        localTags
+    )
+].slice(
+    0,
+    country === "IN" ? 12 : 8
+);
     }
 
 
@@ -8012,6 +8007,30 @@ const responses =
         }));
     });
 
+// ========================================================
+// PATCH 1 — MERGE SAVED MASTODON CREATOR POSTS
+// ========================================================
+
+if (firstPage) {
+
+    const savedCreatorStatuses =
+        await fetchSavedMastodonCreatorStatuses(country);
+
+    if (savedCreatorStatuses.length > 0) {
+
+        allStatuses.push(
+            ...savedCreatorStatuses
+        );
+    }
+
+    console.log(
+        `🐘 MASTODON SAVED CREATOR MERGE` +
+        ` | country=${country}` +
+        ` | creatorsFetched=${savedCreatorStatuses.length > 0 ? "yes" : "no"}` +
+        ` | totalStatuses=${savedCreatorStatuses.length}`
+    );
+}
+    
 
     console.log(
         `🐘 MASTODON RAW` +
@@ -9605,13 +9624,72 @@ void recordDiscoveredCreators(
             };
 
 
-            // Mix local creators first
-            const localVideos =
-                diversifyByCreator(
-                    allUniqueVideos,
-                    WARM_SOCIAL_CACHE_LIMIT,
-                    getCreatorKey
-                );
+            // ====================================================
+// PATCH 3 — VERIFIED LOCAL CREATOR DIVERSITY
+// ====================================================
+
+const verifiedLocalVideos =
+    country === "GLOBAL"
+        ? allUniqueVideos
+        : allUniqueVideos.filter(item =>
+            cleanText(item.detectedCountry).toUpperCase() === country ||
+            safeNumber(item.countryConfidence) >= 60
+        );
+
+// Group videos by creator
+const localCreatorGroups = new Map();
+
+for (const item of verifiedLocalVideos) {
+
+    const key = getCreatorKey(item);
+
+    if (!key) continue;
+
+    if (!localCreatorGroups.has(key)) {
+        localCreatorGroups.set(key, []);
+    }
+
+    localCreatorGroups.get(key).push(item);
+}
+
+// Maximum 2 videos per creator, selected round-robin
+const localVideos = [];
+
+const localGroups =
+    Array.from(localCreatorGroups.values());
+
+let localRound = 0;
+
+while (localVideos.length < WARM_SOCIAL_CACHE_LIMIT) {
+
+    let added = false;
+
+    for (const group of localGroups) {
+
+        const item = group[localRound];
+
+        if (!item) continue;
+
+        localVideos.push(item);
+        added = true;
+
+        if (localVideos.length >= WARM_SOCIAL_CACHE_LIMIT) {
+            break;
+        }
+    }
+
+    if (!added) break;
+
+    localRound++;
+}
+
+// Calculate remaining slots
+const remainingSlots =
+    Math.max(
+        0,
+        WARM_SOCIAL_CACHE_LIMIT -
+        localVideos.length
+    );
 
 
             // Calculate remaining slots
