@@ -657,6 +657,12 @@ async function recordDiscoveredCreators(
                         item?.countryConfidence
                     ),
 
+                creatorAccountId:
+    cleanText(item?.creatorAccountId),
+
+creatorInstanceHost:
+    cleanText(item?.creatorInstanceHost),
+                
                 videoCount: 1
             });
         }
@@ -724,6 +730,12 @@ await Promise.all(
                     creatorName: creator.creatorName,
                     creatorHandle: creator.creatorHandle,
 
+                    creatorAccountId:
+    creator.creatorAccountId || "",
+
+creatorInstanceHost:
+    creator.creatorInstanceHost || "",
+                    
                     firstSeenAt:
                         snapshot.exists &&
                         snapshot.get("firstSeenAt")
@@ -7792,14 +7804,19 @@ const responses =
     // ========================================================
 
     const allStatuses =
-        responses.flatMap(
-            result =>
-                Array.isArray(
-                    result.statuses
-                )
-                    ? result.statuses
-                    : []
-        );
+    responses.flatMap(result => {
+
+        if (!Array.isArray(result.statuses)) {
+            return [];
+        }
+
+        return result.statuses.map(status => ({
+            ...status,
+
+            _instanceHost:
+                cleanText(result.host)
+        }));
+    });
 
 
     console.log(
@@ -8469,6 +8486,11 @@ commercialUseAllowed:
 
                 creatorId,
 
+                creatorAccountId:
+    cleanText(status?.account?.id),
+
+creatorInstanceHost:
+    cleanText(status?._instanceHost),
              
 
     creatorHandle:
