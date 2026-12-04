@@ -9961,7 +9961,7 @@ console.log(
 
 
             return videos;
-        })();
+        }();
 
 
     /*
