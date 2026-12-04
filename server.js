@@ -819,6 +819,169 @@ console.log(
 }
 
 
+// ============================================================
+// SAVED CREATOR FRESH DISCOVERY (PATCH 2)
+// ============================================================
+
+async function loadSavedCreators(provider, countryCode, maxCreators = 12) {
+    if (!firebaseAdminReady) return [];
+
+    try {
+        const country = cleanText(countryCode).toUpperCase();
+
+        const snapshot = await admin.firestore()
+            .collection(CREATOR_REGISTRY_COLLECTION)
+            .where("provider", "==", cleanText(provider).toLowerCase())
+            .limit(150)
+            .get();
+
+        return snapshot.docs
+            .map(doc => doc.data() || {})
+            .filter(item => item.active === true)
+            .filter(item =>
+                country === "GLOBAL" ||
+                (Array.isArray(item.countries) &&
+                 item.countries.includes(country))
+            )
+            .sort((a, b) =>
+                safeNumber(b.videoCount) - safeNumber(a.videoCount)
+            )
+            .slice(0, Math.max(1, Math.min(maxCreators, 20)));
+
+    } catch (error) {
+        console.log(
+            `⚠️ SAVED CREATOR READ FAILED | provider=${provider} | ${error?.message || error}`
+        );
+        return [];
+    }
+}
+
+
+async function fetchSavedBlueskyCreatorPosts(countryCode) {
+
+    const creators = await loadSavedCreators("bluesky", countryCode, 8);
+
+    const batches = await Promise.all(
+        creators.map(async creator => {
+
+            const did = cleanText(creator.creatorId);
+            if (!did) return [];
+
+            try {
+                const response = await blueskyGet(
+                    "app.bsky.feed.getAuthorFeed",
+                    {
+                        actor: did,
+                        limit: 8,
+                        filter: "posts_no_replies"
+                    }
+                );
+
+                if (!response.ok) return [];
+
+                const data = await response.json();
+
+                return (Array.isArray(data?.feed) ? data.feed : [])
+                    .map(item => item?.post)
+                    .filter(post =>
+                        post?.uri &&
+                        post?.author?.did === did
+                    );
+
+            } catch (error) {
+                console.log(
+                    `⚠️ SAVED BLUESKY FETCH FAILED | did=${did} | ${error?.message || error}`
+                );
+                return [];
+            }
+        })
+    );
+
+    const unique = new Map();
+
+    for (const post of batches.flat()) {
+        const id = cleanText(post?.uri);
+        if (id && !unique.has(id)) unique.set(id, post);
+    }
+
+    console.log(
+        `🦋 SAVED CREATOR DISCOVERY | country=${countryCode} | creators=${creators.length} | posts=${unique.size}`
+    );
+
+    return Array.from(unique.values());
+}
+
+
+async function fetchSavedMastodonCreatorStatuses(countryCode) {
+
+    const creators = await loadSavedCreators("mastodon", countryCode, 8);
+
+    const batches = await Promise.all(
+        creators.map(async creator => {
+
+            const accountId = cleanText(creator.creatorAccountId);
+            const host = cleanText(creator.creatorInstanceHost).toLowerCase();
+
+            if (!accountId || !/^[a-z0-9.-]+$/.test(host)) {
+                return [];
+            }
+
+            const controller = new AbortController();
+
+            const timeout = setTimeout(
+                () => controller.abort(),
+                MASTODON_TIMEOUT_MS
+            );
+
+            try {
+                const url =
+                    `https://${host}/api/v1/accounts/${encodeURIComponent(accountId)}/statuses?only_media=true&exclude_reblogs=true&limit=15`;
+
+                const response = await fetch(url, {
+                    method: "GET",
+                    headers: {
+                        Accept: "application/json",
+                        "User-Agent": "Vlogger/1.0"
+                    },
+                    signal: controller.signal
+                });
+
+                if (!response.ok) return [];
+
+                const data = await response.json();
+
+                return (Array.isArray(data) ? data : [])
+                    .map(status => ({
+                        ...status,
+                        _instanceHost: host
+                    }));
+
+            } catch (error) {
+                console.log(
+                    `⚠️ SAVED MASTODON FETCH FAILED | host=${host} | ${error?.message || error}`
+                );
+                return [];
+
+            } finally {
+                clearTimeout(timeout);
+            }
+        })
+    );
+
+    const unique = new Map();
+
+    for (const status of batches.flat()) {
+        const id = cleanText(status?.id);
+        if (id && !unique.has(id)) unique.set(id, status);
+    }
+
+    console.log(
+        `🐘 SAVED CREATOR DISCOVERY | country=${countryCode} | creators=${creators.length} | statuses=${unique.size}`
+    );
+
+    return Array.from(unique.values());
+}
+
 
 
 // ============================================================
@@ -4528,6 +4691,37 @@ junkBlocked: 0,
         // SUCCESS
         // ====================================================
 
+// ====================================================
+// PATCH 2 — SAVED BLUESKY CREATOR POSTS
+// ====================================================
+
+if (
+    firstPage &&
+    queries.indexOf(query) === 0
+) {
+
+    const creatorPosts =
+        await fetchSavedBlueskyCreatorPosts(
+            countryCode
+        );
+
+    if (
+        creatorPosts.length > 0
+    ) {
+
+        search.posts = [
+            ...search.posts,
+            ...creatorPosts
+        ];
+    }
+
+    console.log(
+        `🦋 BLUESKY CREATOR POSTS ADDED` +
+        ` | country=${countryCode}` +
+        ` | count=${creatorPosts.length}`
+    );
+}
+        
         if (
             search.status === 200
         ) {
