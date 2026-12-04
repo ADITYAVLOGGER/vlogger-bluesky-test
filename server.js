@@ -9692,15 +9692,6 @@ const remainingSlots =
     );
 
 
-            // Calculate remaining slots
-            const remainingSlots =
-                Math.max(
-                    0,
-                    WARM_SOCIAL_CACHE_LIMIT -
-                    localVideos.length
-                );
-
-
             let globalVideos = [];
 
 
