@@ -9823,51 +9823,111 @@ const remainingSlots =
                     );
 
 
-                console.log(
-                    `🌍 GLOBAL FALLBACK DONE` +
-                    ` | country=${country}` +
-                    ` | bluesky=${globalBlueskyVideos.length}` +
-                    ` | mastodon=${globalMastodonVideos.length}` +
-                    ` | eligible=${globalUnique.size}` +
-                    ` | added=${globalVideos.length}`
-                );
-            }
+                // ====================================================
+// FINAL FEED: LOCAL FIRST, GLOBAL AFTER
+// MAX 2 VIDEOS PER CREATOR ACROSS ENTIRE FEED
+// ====================================================
 
+const combinedCandidates = [
+    ...localVideos,
+    ...globalVideos
+];
 
-            // ====================================================
-            // FINAL FEED: LOCAL FIRST, GLOBAL AFTER
-            // ====================================================
+const videos = [];
 
-            const videos = [
+const creatorVideoCounts = new Map();
+const seenVideoIds = new Set();
 
-                ...localVideos,
+const MAX_VIDEOS_PER_CREATOR = 2;
 
-                ...globalVideos
+for (const item of combinedCandidates) {
 
-            ].slice(
-                0,
-                WARM_SOCIAL_CACHE_LIMIT
-            );
+    if (videos.length >= WARM_SOCIAL_CACHE_LIMIT) {
+        break;
+    }
 
+    const creatorKey =
+        getCreatorKey(item) ||
+        cleanText(item.uniqueId);
 
-            const creatorCount =
-                new Set(
-                    videos.map(
-                        item =>
-                            getCreatorKey(item) ||
-                            cleanText(item.uniqueId)
-                    )
-                ).size;
+    const videoId =
+        cleanText(item.uniqueId) ||
+        cleanText(item.videoUrl);
 
+    if (!creatorKey || !videoId) {
+        continue;
+    }
 
-            console.log(
-                `🎭 FINAL COUNTRY FEED` +
-                ` | country=${country}` +
-                ` | local=${localVideos.length}` +
-                ` | global=${globalVideos.length}` +
-                ` | creators=${creatorCount}` +
-                ` | final=${videos.length}`
-            );
+    // Avoid duplicate videos
+    if (seenVideoIds.has(videoId)) {
+        continue;
+    }
+
+    const creatorCount =
+        creatorVideoCounts.get(creatorKey) || 0;
+
+    // Maximum 2 videos from one creator
+    if (creatorCount >= MAX_VIDEOS_PER_CREATOR) {
+        continue;
+    }
+
+    videos.push(item);
+
+    seenVideoIds.add(videoId);
+
+    creatorVideoCounts.set(
+        creatorKey,
+        creatorCount + 1
+    );
+}
+
+const creatorCount =
+    creatorVideoCounts.size;
+
+const verifiedLocalCount =
+    country === "GLOBAL"
+        ? 0
+        : videos.filter(item =>
+            cleanText(item.detectedCountry).toUpperCase() === country
+        ).length;
+
+const actualLocalPercentage =
+    videos.length > 0
+        ? Math.round(
+            (verifiedLocalCount / videos.length) * 100
+        )
+        : 0;
+
+console.log(
+    `🎭 FINAL COUNTRY FEED` +
+    ` | country=${country}` +
+    ` | candidates=${combinedCandidates.length}` +
+    ` | localCandidates=${localVideos.length}` +
+    ` | globalCandidates=${globalVideos.length}` +
+    ` | creators=${creatorCount}` +
+    ` | final=${videos.length}` +
+    ` | maxPerCreator=${MAX_VIDEOS_PER_CREATOR}`
+);
+
+console.log(
+    `🎯 COUNTRY FEED TARGET` +
+    ` | country=${country}` +
+    ` | target=70%` +
+    ` | verifiedLocal=${verifiedLocalCount}/${videos.length}` +
+    ` | actual=${actualLocalPercentage}%` +
+    ` | verifiedCreators=${
+        new Set(
+            videos
+                .filter(item =>
+                    cleanText(item.detectedCountry).toUpperCase() === country
+                )
+                .map(item =>
+                    getCreatorKey(item) ||
+                    cleanText(item.uniqueId)
+                )
+        ).size
+    }`
+);
 
 
 
