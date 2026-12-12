@@ -824,6 +824,7 @@ console.log(
 // ============================================================
 
 
+
 async function loadSavedCreators(provider, countryCode, maxCreators = 12) {
 
     if (!firebaseAdminReady) return [];
@@ -833,38 +834,81 @@ async function loadSavedCreators(provider, countryCode, maxCreators = 12) {
         const country =
             cleanText(countryCode).toUpperCase();
 
-        const snapshot = await admin.firestore()
+        const PAGE_SIZE = 150;
+
+        // Maximum 600 registry records per provider.
+        // Keeps Firestore reads bounded.
+        const MAX_SCAN = 600;
+
+        const baseQuery = admin.firestore()
             .collection(CREATOR_REGISTRY_COLLECTION)
             .where(
                 "provider",
                 "==",
                 cleanText(provider).toLowerCase()
-            )
-            .limit(150)
-            .get();
+            );
 
-        const creators = snapshot.docs
-            .map(doc => doc.data() || {})
-            .filter(item => item.active === true)
-            .filter(item => {
+        const creators = [];
 
-                if (country === "GLOBAL") {
-                    return true;
-                }
+        let lastDocument = null;
+        let checked = 0;
+        let pages = 0;
 
-                const confidence = safeNumber(
-                    item.countryConfidenceByCode?.[country]
-                );
+        while (checked < MAX_SCAN) {
 
-                const verifiedCountry =
-                    Array.isArray(item.countries) &&
-                    item.countries.includes(country);
+            let query = baseQuery.limit(
+                Math.min(
+                    PAGE_SIZE,
+                    MAX_SCAN - checked
+                )
+            );
 
-                // Strong and possible local creators.
-                // Language-only signals (20) are excluded.
-                return verifiedCountry || confidence >= 35;
-            });
+            if (lastDocument) {
+                query = query.startAfter(lastDocument);
+            }
 
+            const snapshot = await query.get();
+
+            if (snapshot.empty) {
+                break;
+            }
+
+            pages++;
+
+            checked += snapshot.size;
+
+            lastDocument =
+                snapshot.docs[snapshot.docs.length - 1];
+
+            const matchedCreators = snapshot.docs
+                .map(doc => doc.data() || {})
+                .filter(item => item.active === true)
+                .filter(item => {
+
+                    if (country === "GLOBAL") {
+                        return true;
+                    }
+
+                    const confidence = safeNumber(
+                        item.countryConfidenceByCode?.[country]
+                    );
+
+                    const verifiedCountry =
+                        Array.isArray(item.countries) &&
+                        item.countries.includes(country);
+
+                    return verifiedCountry ||
+                           confidence >= 35;
+                });
+
+            creators.push(...matchedCreators);
+
+            if (snapshot.size < PAGE_SIZE) {
+                break;
+            }
+        }
+
+        // Rank all matched creators after scanning.
         creators.sort((a, b) => {
 
             const aConfidence = safeNumber(
@@ -905,7 +949,8 @@ async function loadSavedCreators(provider, countryCode, maxCreators = 12) {
             ` | country=${country}` +
             ` | provider=${provider}` +
             ` | matched=${result.length}` +
-            ` | checked=${snapshot.size}`
+            ` | checked=${checked}` +
+            ` | pages=${pages}`
         );
 
         return result;
@@ -919,6 +964,7 @@ async function loadSavedCreators(provider, countryCode, maxCreators = 12) {
         return [];
     }
 }
+
 
 
 async function fetchSavedBlueskyCreatorPosts(countryCode) {
@@ -8554,27 +8600,36 @@ if (!verifiedLicense) {
             // COUNTRY
             // =================================================
 
-    //         const countryConfidence =
-    // calculateMastodonCountryScore(
-    //     country,
-    //     [
-    //         description,
-    //         mediaDescription,
-    //         accountNote,
-    //         accountProfileFields
-    //     ]
-    //         .filter(Boolean)
-    //         .join(" "),
-    //     status?.language,
-    //     tags
-    // );
+   
+   // =================================================
+// PATCH 1 — CREATOR + POST COUNTRY DETECTION
+// =================================================
 
-            const countryConfidence =
+// 1. Creator profile country confidence
+const creatorCountryConfidence =
     getMastodonCreatorCountryConfidence(
         country,
         status?.account
     );
 
+// 2. Actual vlog post country confidence
+const postCountryConfidence =
+    calculateMastodonCountryScore(
+        country,
+        postText,
+        detectedLanguage,
+        tags
+    );
+
+// 3. Keep the strongest available signal
+const countryConfidence =
+    Math.min(
+        100,
+        Math.max(
+            creatorCountryConfidence,
+            postCountryConfidence
+        )
+    );
             // =================================================
             // ENGAGEMENT
             // =================================================
