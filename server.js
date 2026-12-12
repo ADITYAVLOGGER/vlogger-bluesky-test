@@ -823,35 +823,99 @@ console.log(
 // SAVED CREATOR FRESH DISCOVERY (PATCH 2)
 // ============================================================
 
+
 async function loadSavedCreators(provider, countryCode, maxCreators = 12) {
+
     if (!firebaseAdminReady) return [];
 
     try {
-        const country = cleanText(countryCode).toUpperCase();
+
+        const country =
+            cleanText(countryCode).toUpperCase();
 
         const snapshot = await admin.firestore()
             .collection(CREATOR_REGISTRY_COLLECTION)
-            .where("provider", "==", cleanText(provider).toLowerCase())
+            .where(
+                "provider",
+                "==",
+                cleanText(provider).toLowerCase()
+            )
             .limit(150)
             .get();
 
-        return snapshot.docs
+        const creators = snapshot.docs
             .map(doc => doc.data() || {})
             .filter(item => item.active === true)
-            .filter(item =>
-                country === "GLOBAL" ||
-                (Array.isArray(item.countries) &&
-                 item.countries.includes(country))
-            )
-            .sort((a, b) =>
-                safeNumber(b.videoCount) - safeNumber(a.videoCount)
-            )
-            .slice(0, Math.max(1, Math.min(maxCreators, 20)));
+            .filter(item => {
+
+                if (country === "GLOBAL") {
+                    return true;
+                }
+
+                const confidence = safeNumber(
+                    item.countryConfidenceByCode?.[country]
+                );
+
+                const verifiedCountry =
+                    Array.isArray(item.countries) &&
+                    item.countries.includes(country);
+
+                // Strong and possible local creators.
+                // Language-only signals (20) are excluded.
+                return verifiedCountry || confidence >= 35;
+            });
+
+        creators.sort((a, b) => {
+
+            const aConfidence = safeNumber(
+                a.countryConfidenceByCode?.[country]
+            );
+
+            const bConfidence = safeNumber(
+                b.countryConfidenceByCode?.[country]
+            );
+
+            if (bConfidence !== aConfidence) {
+                return bConfidence - aConfidence;
+            }
+
+            const aSeen = a.lastSeenAt?.toMillis
+                ? a.lastSeenAt.toMillis()
+                : 0;
+
+            const bSeen = b.lastSeenAt?.toMillis
+                ? b.lastSeenAt.toMillis()
+                : 0;
+
+            if (bSeen !== aSeen) {
+                return bSeen - aSeen;
+            }
+
+            return safeNumber(b.videoCount) -
+                   safeNumber(a.videoCount);
+        });
+
+        const result = creators.slice(
+            0,
+            Math.max(1, Math.min(maxCreators, 20))
+        );
+
+        console.log(
+            `🌍 COUNTRY CREATOR REGISTRY` +
+            ` | country=${country}` +
+            ` | provider=${provider}` +
+            ` | matched=${result.length}` +
+            ` | checked=${snapshot.size}`
+        );
+
+        return result;
 
     } catch (error) {
+
         console.log(
             `⚠️ SAVED CREATOR READ FAILED | provider=${provider} | ${error?.message || error}`
         );
+
         return [];
     }
 }
@@ -6815,19 +6879,16 @@ function getMastodonHashtags(countryCode) {
     // Do NOT mix country-specific hashtags here.
     // ========================================================
 
-    if (
-        !country ||
-        country === "GLOBAL"
-    ) {
+if (
+    !country ||
+    country === "GLOBAL"
+) {
 
-        return [
-    ...new Set(
-        localTags
-    )
-].slice(
-    0,
-    country === "IN" ? 12 : 8
-);
+    return [
+        ...new Set(globalTags)
+    ].slice(0, 8);
+}
+
     }
 
 
