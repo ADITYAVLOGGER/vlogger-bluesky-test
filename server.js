@@ -9799,145 +9799,20 @@ while (localVideos.length < WARM_SOCIAL_CACHE_LIMIT) {
     localRound++;
 }
 
-// Calculate remaining slots
-const remainingSlots =
-    Math.max(
-        0,
-        WARM_SOCIAL_CACHE_LIMIT -
-        localVideos.length
-    );
+// ====================================================
+// PATCH 4 — STRICT COUNTRY-ONLY DISCOVERY
+// GLOBAL FALLBACK DISABLED
+// ====================================================
 
+const globalVideos = [];
 
-            let globalVideos = [];
-
-
-            // ====================================================
-            // GLOBAL FALLBACK
-            // ====================================================
-
-            if (
-                country !== "GLOBAL" &&
-                remainingSlots > 0
-            ) {
-
-                console.log(
-                    `🌍 GLOBAL FALLBACK START` +
-                    ` | country=${country}` +
-                    ` | local=${localVideos.length}` +
-                    ` | remaining=${remainingSlots}`
-                );
-
-
-                // Fetch GLOBAL from both providers
-                const globalResults =
-                    await Promise.allSettled([
-
-                        fetchBlueskyVlogs(
-                            "GLOBAL",
-                            20,
-                            null
-                        ),
-
-                        fetchMastodonVlogs(
-                            "GLOBAL",
-                            20,
-                            null
-                        )
-
-                    ]);
-
-
-                const globalBlueskyResult =
-                    globalResults[0].status === "fulfilled"
-                        ? globalResults[0].value
-                        : null;
-
-
-                const globalMastodonResult =
-                    globalResults[1].status === "fulfilled"
-                        ? globalResults[1].value
-                        : null;
-
-
-                const globalBlueskyVideos =
-                    Array.isArray(
-                        globalBlueskyResult?.videos
-                    )
-                        ? globalBlueskyResult.videos
-                        : [];
-
-
-                const globalMastodonVideos =
-                    Array.isArray(
-                        globalMastodonResult?.videos
-                    )
-                        ? globalMastodonResult.videos
-                        : [];
-
-
-                // Normalize GLOBAL videos.
-                // Existing license validation stays active.
-                const globalCombined = [
-
-                    ...globalBlueskyVideos.map(
-                        item =>
-                            normalizeVideo(
-                                item,
-                                "bluesky",
-                                "GLOBAL"
-                            )
-                    ),
-
-                    ...globalMastodonVideos.map(
-                        item =>
-                            normalizeVideo(
-                                item,
-                                "mastodon",
-                                "GLOBAL"
-                            )
-                    )
-
-                ].filter(Boolean);
-
-
-                // Remove local and global duplicates
-                const globalUnique =
-                    new Map();
-
-
-                for (const item of globalCombined) {
-
-                    const key =
-                        cleanText(item.uniqueId) ||
-                        cleanText(item.videoUrl);
-
-
-                    if (
-                        !key ||
-                        unique.has(key) ||
-                        globalUnique.has(key)
-                    ) {
-                        continue;
-                    }
-
-
-                    globalUnique.set(
-                        key,
-                        item
-                    );
-                }
-
-
-                // Mix GLOBAL creators
-                globalVideos =
-                    diversifyByCreator(
-                        Array.from(
-                            globalUnique.values()
-                        ),
-                        remainingSlots,
-                        getCreatorKey
-                    );
-            }
+console.log(
+    `🌍 COUNTRY-ONLY DISCOVERY` +
+    ` | country=${country}` +
+    ` | localCreators=${localGroups.length}` +
+    ` | localVideos=${localVideos.length}` +
+    ` | globalFallback=DISABLED`
+);
 
                 // ====================================================
 // FINAL FEED: LOCAL FIRST, GLOBAL AFTER
