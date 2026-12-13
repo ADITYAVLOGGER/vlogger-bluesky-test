@@ -4838,8 +4838,7 @@ const vlogScore =
         post,
         video,
         countryCode,
-        query,
-        verifiedLicense
+        query
     );
 
 
