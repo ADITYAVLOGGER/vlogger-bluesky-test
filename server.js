@@ -4057,16 +4057,36 @@ function calculateCreatorProfileCountryScore(
     }
 
     // Support both old string input and profile metadata.
-    const rawProfileText =
-        typeof profile === "string"
-            ? profile
-            : [
-                profile?.description,
-                profile?.displayName,
-                profile?.handle
-            ]
-                .filter(Boolean)
-                .join(" ");
+    const profileFieldText =
+    Array.isArray(profile?.fields)
+        ? profile.fields
+            .filter(field => {
+                const name =
+                    cleanText(field?.name);
+
+                return /location|country|city|based|residence|home|address/i
+                    .test(name);
+            })
+            .map(field =>
+                stripHtml(field?.value || "")
+            )
+            .filter(Boolean)
+            .join(" ")
+        : "";
+
+const rawProfileText =
+    typeof profile === "string"
+        ? profile
+        : [
+            profile?.description,
+            profile?.displayName,
+            profile?.handle,
+            profile?.location,
+            profile?.note,
+            profileFieldText
+        ]
+            .filter(Boolean)
+            .join(" ");
 
     if (!rawProfileText.trim()) {
         return 0;
@@ -7513,14 +7533,16 @@ function getMastodonCreatorCountryConfidence(
             .join(" ");
 
     const confidence =
-        profileText
-            ? calculateMastodonCountryScore(
-                country,
-                profileText,
-                null,
-                []
-            )
-            : 0;
+    calculateCreatorProfileCountryScore(
+        {
+            location: accountLocation,
+            note: accountNote,
+            fields: account.fields,
+            displayName: account.display_name,
+            handle: account.acct
+        },
+        country
+    );
 
     // --------------------------------------------------------
     // CACHE RESULT
