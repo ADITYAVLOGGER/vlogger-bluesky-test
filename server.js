@@ -9744,13 +9744,15 @@ void recordDiscoveredCreators(
 // PATCH 3 — VERIFIED LOCAL CREATOR DIVERSITY
 // ====================================================
 
+
 const verifiedLocalVideos =
     country === "GLOBAL"
         ? allUniqueVideos
         : allUniqueVideos.filter(item =>
             cleanText(item.detectedCountry).toUpperCase() === country ||
-            safeNumber(item.countryConfidence) >= 60
+            safeNumber(item.countryConfidence) >= 35
         );
+
 
 // Group videos by creator
 const localCreatorGroups = new Map();
@@ -10931,87 +10933,14 @@ if (
     // TRY EXISTING GLOBAL CACHE.
     // ========================================================
 
-    if (
-        builtVideos.length === 0 &&
-        country !== "GLOBAL"
-    ) {
 
-        const globalEntry =
-            getWarmSocialCacheEntry(
-                "GLOBAL"
-            );
+        // ========================================================
+    // STRICT COUNTRY MODE
+    // Never use GLOBAL cache for a country-specific request.
+    // If this country has no eligible videos, return empty.
+    // ========================================================
 
-
-        if (
-            isWarmSocialCacheUsable(
-                globalEntry
-            )
-        ) {
-
-            // const videos =
-            //     globalEntry.videos
-            //         .slice(
-            //             0,
-            //             requestedLimit
-            //         );
-
-            const videos =
-    (Array.isArray(globalEntry?.videos)
-        ? globalEntry.videos
-        : [])
-        .filter(isSafeSocialVideo)
-        .slice(0, requestedLimit);
-
-
-            console.log(
-                `🌍 WARM GLOBAL FALLBACK HIT` +
-                ` | requestedCountry=${country}` +
-                ` | returned=${videos.length}`
-            );
-
-
-            sendJson(
-                res,
-                200,
-                {
-                    status:
-                        "success",
-
-                    source:
-                        "warm_global_fallback",
-
-                    cacheState:
-                        "fallback",
-
-                    country,
-
-                    requested:
-                        requestedLimit,
-
-                    returned:
-                        videos.length,
-
-                    timeMs:
-                        Date.now() -
-                        startedAt,
-
-                    videos
-                }
-            );
-
-
-            return;
-        }
-    }
-
-
-    // const videos =
-    //     builtVideos
-    //         .slice(
-    //             0,
-    //             requestedLimit
-    //         );
-
+   
     const videos =
     (Array.isArray(builtVideos) ? builtVideos : [])
         .filter(isSafeSocialVideo)
