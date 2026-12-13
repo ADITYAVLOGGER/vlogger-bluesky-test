@@ -5178,6 +5178,7 @@ if (isCountryRequest) {
         );
     }
 
+    
     for (const item of creatorCandidates) {
 
         const did =
@@ -5186,22 +5187,36 @@ if (isCountryRequest) {
         const result =
             profileMap.get(did);
 
+        // Keep creator location unknown
+        // unless reliable profile evidence exists.
+        item.creatorCountry = "UNKNOWN";
+        item.creatorCountryConfidence = 0;
+
         if (!result) continue;
 
-                item.creatorProfileDescription =
+        item.creatorProfileDescription =
             result.profile.description;
 
         item.creatorProfileCountryScore =
             result.profileCountryScore;
 
-        // Creator profile evidence must influence
-        // the actual country ranking.
-        item.countryScore = Math.max(
-            safeNumber(item.countryScore),
-            safeNumber(result.profileCountryScore)
-        );
-        
+        const creatorScore =
+            safeNumber(result.profileCountryScore);
+
+        item.creatorCountryConfidence =
+            creatorScore;
+
+        // Only strong location evidence can
+        // assign the requested country.
+        if (creatorScore >= 70) {
+            item.creatorCountry = countryCode;
+        }
+
+        // IMPORTANT:
+        // Do not merge creator country evidence
+        // into the existing post countryScore.
     }
+
 
     console.log(
         `🌍 BLUESKY CREATOR METADATA` +
