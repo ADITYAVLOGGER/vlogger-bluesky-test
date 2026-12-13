@@ -3991,18 +3991,39 @@ function getCountryDisplayName(countryCode) {
 }
 
 
+
+const COUNTRY_SIGNAL_CONFIG_CACHE = new Map();
+
 function getCountrySignalConfig(countryCode) {
-    const country = cleanText(countryCode).toUpperCase();
 
-    // Existing country configurations remain unchanged.
-    const existing = COUNTRY_SIGNAL_CONFIG[country];
+    const country =
+        cleanText(countryCode).toUpperCase();
 
-    if (existing) {
-        return existing;
+    if (!/^[A-Z]{2}$/.test(country)) {
+        return null;
     }
 
-    // Automatic support for other ISO countries.
-    const countryName = getCountryDisplayName(country);
+    if (COUNTRY_SIGNAL_CONFIG_CACHE.has(country)) {
+        return COUNTRY_SIGNAL_CONFIG_CACHE.get(country);
+    }
+
+    // Existing manually maintained configuration
+    const existing =
+        COUNTRY_SIGNAL_CONFIG[country] || {};
+
+    // Global GeoNames database entry
+    const databaseEntry =
+        GLOBAL_LOCATION_DATABASE[country] || {};
+
+    const databaseLocations =
+        Array.isArray(databaseEntry)
+            ? databaseEntry
+            : Array.isArray(databaseEntry.locations)
+                ? databaseEntry.locations
+                : [];
+
+    const countryName =
+        getCountryDisplayName(country);
 
     const compactName = countryName
         .toLowerCase()
@@ -4010,20 +4031,59 @@ function getCountrySignalConfig(countryCode) {
         .replace(/[\u0300-\u036f]/g, "")
         .replace(/[^a-z0-9]/g, "");
 
-    return {
+    const mergedConfig = {
+
         country: [
+            ...new Set([
+                ...(Array.isArray(existing.country)
+                    ? existing.country
+                    : []),
+
+                countryName.toLowerCase(),
+                compactName
+            ].filter(Boolean))
+        ],
+
+        locations: [
+            ...new Set([
+                ...(Array.isArray(existing.locations)
+                    ? existing.locations
+                    : []),
+
+                ...databaseLocations
+            ]
+                .map(value => String(value || "").trim())
+                .filter(value =>
+                    value.length >= 3 &&
+                    value.length <= 40
+                ))
+        ],
+
+        weak: [
             ...new Set(
-                [
-                    countryName.toLowerCase(),
-                    compactName
-                ].filter(Boolean)
+                Array.isArray(existing.weak)
+                    ? existing.weak
+                    : []
             )
         ],
-        locations: [],
-        weak: [],
-        languages: []
+
+        languages: [
+            ...new Set(
+                Array.isArray(existing.languages)
+                    ? existing.languages
+                    : []
+            )
+        ]
     };
+
+    COUNTRY_SIGNAL_CONFIG_CACHE.set(
+        country,
+        mergedConfig
+    );
+
+    return mergedConfig;
 }
+
 
 
 function escapeRegExp(
