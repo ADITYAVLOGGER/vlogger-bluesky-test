@@ -4099,6 +4099,14 @@ function escapeRegExp(
         );
 }
 
+// ============================================================
+// LOCATION REGEX CACHE
+// ============================================================
+
+const LOCATION_REGEX_CACHE = new Map();
+
+const MAX_LOCATION_REGEX_CACHE = 25000;
+
 
 function containsLocationSignal(
     text,
@@ -4126,8 +4134,10 @@ function containsLocationSignal(
 
 
     /*
-     * Non-Latin scripts ke liye direct match.
+     * Non-Latin scripts:
+     * Keep existing direct matching behavior.
      */
+
     if (
         /[^\x00-\x7F]/.test(
             normalizedSignal
@@ -4140,17 +4150,59 @@ function containsLocationSignal(
     }
 
 
-    const escaped =
-        escapeRegExp(
+    /*
+     * Reuse previously compiled regex.
+     */
+
+    let pattern =
+        LOCATION_REGEX_CACHE.get(
             normalizedSignal
         );
 
 
-    const pattern =
-        new RegExp(
-            `(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`,
-            "i"
+    if (!pattern) {
+
+        const escaped =
+            escapeRegExp(
+                normalizedSignal
+            );
+
+
+        pattern =
+            new RegExp(
+                `(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`,
+                "i"
+            );
+
+
+        /*
+         * Keep cache memory bounded.
+         */
+
+        if (
+            LOCATION_REGEX_CACHE.size >=
+            MAX_LOCATION_REGEX_CACHE
+        ) {
+
+            const oldestKey =
+                LOCATION_REGEX_CACHE.keys()
+                    .next()
+                    .value;
+
+            if (oldestKey !== undefined) {
+
+                LOCATION_REGEX_CACHE.delete(
+                    oldestKey
+                );
+            }
+        }
+
+
+        LOCATION_REGEX_CACHE.set(
+            normalizedSignal,
+            pattern
         );
+    }
 
 
     return pattern.test(
