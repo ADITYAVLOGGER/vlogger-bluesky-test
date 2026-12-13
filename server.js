@@ -4052,55 +4052,191 @@ function calculateCreatorProfileCountryScore(
     const country =
         cleanText(countryCode).toUpperCase();
 
-    if (!country || country === "GLOBAL") {
+    if (!/^[A-Z]{2}$/.test(country)) {
         return 0;
     }
-
-    // Support both old string input and profile metadata.
-    const profileFieldText =
-    Array.isArray(profile?.fields)
-        ? profile.fields
-            .filter(field => {
-                const name =
-                    cleanText(field?.name);
-
-                return /location|country|city|based|residence|home|address/i
-                    .test(name);
-            })
-            .map(field =>
-                stripHtml(field?.value || "")
-            )
-            .filter(Boolean)
-            .join(" ")
-        : "";
-
-const rawProfileText =
-    typeof profile === "string"
-        ? profile
-        : [
-            profile?.description,
-            profile?.displayName,
-            profile?.handle,
-            profile?.location,
-            profile?.note,
-            profileFieldText
-        ]
-            .filter(Boolean)
-            .join(" ");
-
-    if (!rawProfileText.trim()) {
-        return 0;
-    }
-
-    const profileText =
-        normalizeSignalText(rawProfileText);
 
     const config =
         getCountrySignalConfig(country);
 
-    // =====================================================
-    // 1. AUTOMATIC COUNTRY FLAG DETECTION
-    // =====================================================
+    if (!config) {
+        return 0;
+    }
+
+    // --------------------------------------------------
+    // 1. EXTRACT EXPLICIT LOCATION FIELDS
+    // --------------------------------------------------
+
+    const fields =
+        Array.isArray(profile?.fields)
+            ? profile.fields
+            : [];
+
+    const explicitLocationText =
+        fields
+            .filter(field =>
+                /location|country|city|residence|address|based/i
+                    .test(cleanText(field?.name))
+            )
+            .map(field =>
+                stripHtml(field?.value || "")
+            )
+            .filter(Boolean)
+            .join(" ");
+
+    const profileLocation =
+        stripHtml(profile?.location || "");
+
+    const explicitText = [
+        explicitLocationText,
+        profileLocation
+    ]
+        .filter(Boolean)
+        .join(" ");
+
+    // --------------------------------------------------
+    // 2. PROFILE BIO
+    // --------------------------------------------------
+
+    const bioText =
+        typeof profile === "string"
+            ? profile
+            : [
+                profile?.description,
+                profile?.note
+            ]
+                .filter(Boolean)
+                .join(" ");
+
+    const normalizedExplicit =
+        normalizeSignalText(explicitText);
+
+    const normalizedBio =
+        normalizeSignalText(bioText);
+
+    if (
+        !normalizedExplicit &&
+        !normalizedBio
+    ) {
+        return 0;
+    }
+
+    // --------------------------------------------------
+    // 3. MATCH HELPER
+    // --------------------------------------------------
+
+    function hasSignal(text, signals) {
+
+        if (!text || !Array.isArray(signals)) {
+            return false;
+        }
+
+        return signals.some(signal =>
+            containsLocationSignal(
+                text,
+                signal
+            )
+        );
+    }
+
+    const explicitCountry =
+        hasSignal(
+            normalizedExplicit,
+            config.country
+        );
+
+    const explicitCity =
+        hasSignal(
+            normalizedExplicit,
+            config.locations
+        );
+
+    const bioCountry =
+        hasSignal(
+            normalizedBio,
+            config.country
+        );
+
+    const bioCity =
+        hasSignal(
+            normalizedBio,
+            config.locations
+        );
+
+    const nationality =
+        hasSignal(
+            normalizedBio,
+            config.weak
+        );
+
+    // --------------------------------------------------
+    // 4. LOCATION CONTEXT
+    // --------------------------------------------------
+
+    const locationContext =
+        /\b(based\s+in|living\s+in|live\s+in|located\s+in|residing\s+in|resident\s+of|originally\s+from|born\s+in|currently\s+in|from)\b/i;
+
+    const hasBioLocationContext =
+        locationContext.test(normalizedBio);
+
+    // --------------------------------------------------
+    // 5. EXPLICIT PROFILE LOCATION
+    // --------------------------------------------------
+
+    // A dedicated location/country field is stronger
+    // than an ordinary bio mention.
+
+    if (explicitCountry && explicitCity) {
+        return 95;
+    }
+
+    if (explicitCountry) {
+        return 90;
+    }
+
+    if (explicitCity) {
+        return 75;
+    }
+
+    // --------------------------------------------------
+    // 6. BIO LOCATION EVIDENCE
+    // --------------------------------------------------
+
+    if (
+        bioCountry &&
+        bioCity &&
+        hasBioLocationContext
+    ) {
+        return 90;
+    }
+
+    if (
+        bioCountry &&
+        hasBioLocationContext
+    ) {
+        return 80;
+    }
+
+    if (
+        bioCity &&
+        hasBioLocationContext
+    ) {
+        return 70;
+    }
+
+    // Country mentioned without location context.
+    if (bioCountry) {
+        return 40;
+    }
+
+    // Nationality is supporting evidence only.
+    if (nationality) {
+        return 15;
+    }
+
+    // --------------------------------------------------
+    // 7. FLAG = VERY WEAK SUPPORT ONLY
+    // --------------------------------------------------
 
     const countryFlag =
         [...country]
@@ -4111,93 +4247,11 @@ const rawProfileText =
             )
             .join("");
 
-    if (rawProfileText.includes(countryFlag)) {
-        return 85;
-    }
-
-    // =====================================================
-    // 2. LOCATION CONTEXT
-    // =====================================================
-
-    const hasLocationContext =
-        /\b(based\s+in|living\s+in|live\s+in|located\s+in|residing\s+in|resident\s+of|originally\s+from|born\s+in|currently\s+in|from)\b/i
-            .test(profileText);
-
-    let countryMatch = false;
-    let cityMatch = false;
-    let weakMatch = false;
-
-    // =====================================================
-    // 3. COUNTRY NAME
-    // =====================================================
-
-    for (const signal of config.country) {
-
-        if (
-            containsLocationSignal(
-                profileText,
-                signal
-            )
-        ) {
-            countryMatch = true;
-            break;
-        }
-    }
-
-    // =====================================================
-    // 4. CITY / REGION
-    // =====================================================
-
-    for (const signal of config.locations) {
-
-        if (
-            containsLocationSignal(
-                profileText,
-                signal
-            )
-        ) {
-            cityMatch = true;
-            break;
-        }
-    }
-
-    // =====================================================
-    // 5. NATIONALITY
-    // =====================================================
-
-    for (const signal of config.weak) {
-
-        if (
-            containsLocationSignal(
-                profileText,
-                signal
-            )
-        ) {
-            weakMatch = true;
-            break;
-        }
-    }
-
-    // =====================================================
-    // 6. FINAL COUNTRY SCORE
-    // =====================================================
-
-    if (countryMatch && hasLocationContext) {
-        return 80;
-    }
-
-    if (cityMatch && hasLocationContext) {
-        return countryMatch ? 95 : 70;
-    }
-
-    // Explicit country in creator bio.
-    if (countryMatch) {
-        return 45;
-    }
-
-    // Nationality alone is weak evidence.
-    if (weakMatch) {
-        return 20;
+    if (
+        typeof bioText === "string" &&
+        bioText.includes(countryFlag)
+    ) {
+        return 10;
     }
 
     return 0;
