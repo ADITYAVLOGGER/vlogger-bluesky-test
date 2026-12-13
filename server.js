@@ -8742,11 +8742,21 @@ const countryConfidence =
                 uniqueId:
                     `mastodon_${statusId}`,
 
+                
                 /*
                  * Internal pagination/dedupe key.
                  * API response can contain it; Android can
                  * simply ignore unknown fields if not modeled.
                  */
+
+                creatorCountry:
+    creatorCountryConfidence >= 70
+        ? country
+        : "UNKNOWN",
+
+creatorCountryConfidence:
+    creatorCountryConfidence,
+                
                 paginationKey:
                     cleanText(
                         status?.uri
@@ -9396,6 +9406,8 @@ async function buildWarmSocialFeed(
                             item.id
                         );
 
+        
+
 
                     const videoUrl =
                         cleanText(
@@ -9422,6 +9434,14 @@ async function buildWarmSocialFeed(
                         
                         videoUrl,
 
+
+                        creatorCountry:
+    cleanText(item.creatorCountry).toUpperCase() ||
+    "UNKNOWN",
+
+creatorCountryConfidence:
+    safeNumber(item.creatorCountryConfidence),
+                        
                         thumbnailUrl:
                             item.thumbnailUrl ||
                             null,
@@ -9682,15 +9702,45 @@ const verifiedLocalVideos =
     country === "GLOBAL"
         ? allUniqueVideos
         : allUniqueVideos.filter(item =>
-            cleanText(item.detectedCountry).toUpperCase() === country ||
+            cleanText(item.creatorCountry)
+                .toUpperCase() === country &&
+            safeNumber(item.creatorCountryConfidence) >= 70
+        );
+
+const countryRelevantVideos =
+    country === "GLOBAL"
+        ? allUniqueVideos
+        : allUniqueVideos.filter(item =>
+            cleanText(item.detectedCountry)
+                .toUpperCase() === country ||
             safeNumber(item.countryConfidence) >= 35
         );
 
+const verifiedCreatorKeys = new Set(
+    verifiedLocalVideos
+        .map(getCreatorKey)
+        .filter(Boolean)
+);
+
+const discoveryVideos = [
+    ...verifiedLocalVideos,
+    ...countryRelevantVideos.filter(item =>
+        !verifiedCreatorKeys.has(getCreatorKey(item))
+    )
+];
+
+console.log(
+    `🔎 CREATOR VERIFICATION` +
+    ` | country=${country}` +
+    ` | verifiedVideos=${verifiedLocalVideos.length}` +
+    ` | relevantVideos=${countryRelevantVideos.length}` +
+    ` | verifiedCreators=${verifiedCreatorKeys.size}`
+);
 
 // Group videos by creator
 const localCreatorGroups = new Map();
 
-for (const item of verifiedLocalVideos) {
+for (const item of discoveryVideos) {
 
     const key = getCreatorKey(item);
 
