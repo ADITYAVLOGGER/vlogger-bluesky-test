@@ -1,5 +1,8 @@
 const http = require("http");
 
+const fs = require("fs");
+const path = require("path");
+
 const PORT = process.env.PORT || 3000;
 const admin = require("firebase-admin");
 // ============================================================
@@ -3905,6 +3908,62 @@ const COUNTRY_SIGNAL_CONFIG = {
     }
 };
 
+// ============================================================
+// GLOBAL CREATOR LOCATION DATABASE
+// Source: GeoNames (CC BY 4.0)
+// ============================================================
+
+const GLOBAL_LOCATION_DATABASE_PATH =
+    path.join(
+        __dirname,
+        "global-location-database.json"
+    );
+
+let GLOBAL_LOCATION_DATABASE = {};
+
+try {
+
+    if (fs.existsSync(GLOBAL_LOCATION_DATABASE_PATH)) {
+
+        const rawDatabase =
+            fs.readFileSync(
+                GLOBAL_LOCATION_DATABASE_PATH,
+                "utf8"
+            );
+
+        const parsedDatabase =
+            JSON.parse(rawDatabase);
+
+        if (
+            parsedDatabase &&
+            typeof parsedDatabase === "object" &&
+            !Array.isArray(parsedDatabase)
+        ) {
+            GLOBAL_LOCATION_DATABASE =
+                parsedDatabase;
+        }
+
+        console.log(
+            `🌍 GLOBAL LOCATION DATABASE READY` +
+            ` | countries=${Object.keys(GLOBAL_LOCATION_DATABASE).length}`
+        );
+
+    } else {
+
+        console.log(
+            "⚠️ GLOBAL LOCATION DATABASE NOT FOUND | Using existing country config"
+        );
+    }
+
+} catch (error) {
+
+    GLOBAL_LOCATION_DATABASE = {};
+
+    console.error(
+        "⚠️ GLOBAL LOCATION DATABASE LOAD FAILED |",
+        error?.message || error
+    );
+}
 
 
 function getCountryDisplayName(countryCode) {
