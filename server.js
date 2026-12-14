@@ -5863,17 +5863,23 @@ console.log(
     // ========================================================
 
     const nextCursor =
-        hasMore
-            ? encodeBlueskyCursor({
+    hasMore
+        ? encodeBlueskyCursor({
 
-                untils:
-                    nextUntilMap,
+            untils:
+                nextUntilMap,
 
-                seen:
-                    seenForNextPage
+            seen:
+                seenForNextPage,
 
-            })
-            : null;
+            cityQueries:
+                cityQueries,
+
+            cityNextOffset:
+                cityNextOffset
+
+        })
+        : null;
 
 
     console.log(
@@ -5887,27 +5893,30 @@ console.log(
 
     return {
 
-        debug,
+    debug,
 
-        tiers: {
+    tiers: {
 
-            strongCountry:
-                strongCountry.length,
+        strongCountry:
+            strongCountry.length,
 
-            possibleCountry:
-                possibleCountry.length,
+        possibleCountry:
+            possibleCountry.length,
 
-            weakCountry:
-                weakCountry.length
-        },
+        weakCountry:
+            weakCountry.length
+    },
 
-        videos:
-            final,
+    videos:
+        final,
 
-        nextCursor,
+    nextCursor,
 
-        hasMore
-    };
+    nextCityOffset:
+        cityNextOffset,
+
+    hasMore
+};
 }
 
 
@@ -9749,17 +9758,42 @@ async function buildWarmSocialFeed(
              * Warm cache always starts from a fresh provider page.
              * Android's normal pagination cursor is untouched.
              */
-           const discoveryCursor =
+          const discoveryCursor =
     await loadWarmDiscoveryCursors(country);
+
+
+// Select 4 cities for this discovery cycle.
+const cityBatch =
+    country !== "GLOBAL"
+        ? getCountryCityBatch(
+            country,
+            discoveryCursor.cityOffset,
+            4
+        )
+        : {
+            cities: [],
+            nextOffset: 0,
+            total: 0
+        };
+
+
+console.log(
+    `🌍 CITY DISCOVERY BATCH` +
+    ` | country=${country}` +
+    ` | offset=${discoveryCursor.cityOffset}` +
+    ` | totalCities=${cityBatch.total}` +
+    ` | selected=${cityBatch.cities.map(city => city.name).join(",")}`
+);
 
 const results =
     await Promise.allSettled([
 
         fetchBlueskyVlogs(
-            country,
-            30,
-            discoveryCursor.bluesky
-        ),
+    country,
+    30,
+    discoveryCursor.bluesky,
+    cityBatch
+),
 
         fetchMastodonVlogs(
             country,
@@ -9823,6 +9857,17 @@ if (results[0].status === "fulfilled") {
         blueskyResult?.nextCursor
             ? blueskyResult.nextCursor
             : null;
+
+    nextDiscoveryCursor.cityOffset =
+        Math.max(
+            0,
+            Math.floor(
+                Number(
+                    blueskyResult?.nextCityOffset ??
+                    discoveryCursor.cityOffset
+                ) || 0
+            )
+        );
 }
 
 // Advance Mastodon only when its request succeeded.
