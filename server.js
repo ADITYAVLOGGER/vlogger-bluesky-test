@@ -107,8 +107,117 @@ initializeFirebaseAdmin();
 
 const warmSocialCache =
     new Map();
+
 // Continue provider pagination between warm refreshes.
 const warmDiscoveryCursors = new Map();
+
+const WARM_DISCOVERY_STATE_COLLECTION =
+    "vlogger_warm_discovery_state";
+
+async function loadWarmDiscoveryCursors(countryCode) {
+
+    const country =
+        cleanText(countryCode).toUpperCase();
+
+    const cached =
+        warmDiscoveryCursors.get(country);
+
+    if (cached) return cached;
+
+    const fallback = {
+        bluesky: null,
+        mastodon: null
+    };
+
+    if (!firebaseAdminReady) return fallback;
+
+    try {
+
+        const snapshot = await admin.firestore()
+            .collection(WARM_DISCOVERY_STATE_COLLECTION)
+            .doc(country)
+            .get();
+
+        if (!snapshot.exists) return fallback;
+
+        const data = snapshot.data() || {};
+
+        const state = {
+            bluesky: cleanText(data.bluesky) || null,
+            mastodon: cleanText(data.mastodon) || null
+        };
+
+        warmDiscoveryCursors.set(country, state);
+
+        console.log(
+            `💾 DISCOVERY CURSORS RESTORED` +
+            ` | country=${country}` +
+            ` | bluesky=${Boolean(state.bluesky)}` +
+            ` | mastodon=${Boolean(state.mastodon)}`
+        );
+
+        return state;
+
+    } catch (error) {
+
+        console.log(
+            `⚠️ DISCOVERY CURSOR LOAD FAILED` +
+            ` | country=${country}` +
+            ` | error=${error?.message || error}`
+        );
+
+        return fallback;
+    }
+}
+
+async function saveWarmDiscoveryCursors(countryCode, cursors) {
+
+    const country =
+        cleanText(countryCode).toUpperCase();
+
+    const state = {
+        bluesky: cleanText(cursors?.bluesky) || null,
+        mastodon: cleanText(cursors?.mastodon) || null
+    };
+
+    // Keep in-memory state even if Firestore is unavailable.
+    warmDiscoveryCursors.set(country, state);
+
+    if (!firebaseAdminReady) return;
+
+    try {
+
+        await admin.firestore()
+            .collection(WARM_DISCOVERY_STATE_COLLECTION)
+            .doc(country)
+            .set(
+                {
+                    country,
+                    bluesky: state.bluesky,
+                    mastodon: state.mastodon,
+                    updatedAt:
+                        admin.firestore.FieldValue.serverTimestamp()
+                },
+                { merge: true }
+            );
+
+        console.log(
+            `💾 DISCOVERY CURSORS SAVED` +
+            ` | country=${country}` +
+            ` | bluesky=${Boolean(state.bluesky)}` +
+            ` | mastodon=${Boolean(state.mastodon)}`
+        );
+
+    } catch (error) {
+
+        // Cursor persistence failure must not break video delivery.
+        console.log(
+            `⚠️ DISCOVERY CURSOR SAVE FAILED` +
+            ` | country=${country}` +
+            ` | error=${error?.message || error}`
+        );
+    }
+}
 
 // ============================================================
 // MASTODON CREATOR COUNTRY CACHE
@@ -9394,10 +9503,7 @@ async function buildWarmSocialFeed(
              * Android's normal pagination cursor is untouched.
              */
            const discoveryCursor =
-    warmDiscoveryCursors.get(country) || {
-        bluesky: null,
-        mastodon: null
-    };
+    await loadWarmDiscoveryCursors(country);
 
 const results =
     await Promise.allSettled([
@@ -9482,7 +9588,7 @@ if (results[1].status === "fulfilled") {
             : null;
 }
 
-warmDiscoveryCursors.set(
+await saveWarmDiscoveryCursors(
     country,
     nextDiscoveryCursor
 );
