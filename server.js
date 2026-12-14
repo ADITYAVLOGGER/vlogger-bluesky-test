@@ -107,6 +107,8 @@ initializeFirebaseAdmin();
 
 const warmSocialCache =
     new Map();
+// Continue provider pagination between warm refreshes.
+const warmDiscoveryCursors = new Map();
 
 // ============================================================
 // MASTODON CREATOR COUNTRY CACHE
@@ -993,9 +995,12 @@ if (bCreatorConfidence !== aCreatorConfidence) {
                 ? b.lastSeenAt.toMillis()
                 : 0;
 
-            if (bSeen !== aSeen) {
-                return bSeen - aSeen;
-            }
+// Prefer creators not refreshed recently.
+// This rotates discovery instead of repeatedly selecting
+// the same recently-seen creators.
+if (aSeen !== bSeen) {
+    return aSeen - bSeen;
+}
 
             return safeNumber(b.videoCount) -
                    safeNumber(a.videoCount);
@@ -1031,7 +1036,12 @@ if (bCreatorConfidence !== aCreatorConfidence) {
 
 async function fetchSavedBlueskyCreatorPosts(countryCode) {
 
-    const creators = await loadSavedCreators("bluesky", countryCode, 8);
+    const creators =
+    await loadSavedCreators(
+        "bluesky",
+        countryCode,
+        20
+    );
 
     const batches = await Promise.all(
         creators.map(async creator => {
@@ -1044,7 +1054,7 @@ async function fetchSavedBlueskyCreatorPosts(countryCode) {
                     "app.bsky.feed.getAuthorFeed",
                     {
                         actor: did,
-                        limit: 8,
+                        limit: 12,
                         filter: "posts_no_replies"
                     }
                 );
@@ -1090,7 +1100,12 @@ async function fetchSavedBlueskyCreatorPosts(countryCode) {
 
 async function fetchSavedMastodonCreatorStatuses(countryCode) {
 
-    const creators = await loadSavedCreators("mastodon", countryCode, 8);
+    const creators =
+    await loadSavedCreators(
+        "mastodon",
+        countryCode,
+        20
+    );
 
     const batches = await Promise.all(
         creators.map(async creator => {
@@ -5174,7 +5189,19 @@ const isCountryRequest =
 if (isCountryRequest) {
 
     const creatorCandidates =
-        Array.from(unique.values());
+    Array.from(unique.values())
+        .sort((a, b) => {
+
+            if (b.countryScore !== a.countryScore) {
+                return b.countryScore - a.countryScore;
+            }
+
+            if (b.vlogScore !== a.vlogScore) {
+                return b.vlogScore - a.vlogScore;
+            }
+
+            return b.engagementScore - a.engagementScore;
+        });
 
     const creatorIds =
         [
@@ -5186,7 +5213,7 @@ if (isCountryRequest) {
                     .filter(Boolean)
             )
         ]
-        .slice(0, 24);
+        .slice(0, 40);
 
     let profilesFetched = 0;
     let profilesWithBio = 0;
@@ -7030,19 +7057,37 @@ if (
         MASTODON_HASHTAGS[country] || [];
 
 
-    if (
-        localTags.length > 0
-    ) {
+    if (localTags.length > 0) {
 
-        return [
-            ...new Set(
-                localTags
-            )
-        ].slice(
-            0,
-            8
+    const uniqueTags = [
+        ...new Set(localTags)
+    ];
+
+    const windowSize = Math.min(
+        12,
+        uniqueTags.length
+    );
+
+    const start =
+        uniqueTags.length > windowSize
+            ? (
+                Math.floor(Date.now() / 86400000) * 7
+            ) % uniqueTags.length
+            : 0;
+
+    const rotatedTags = [];
+
+    for (let i = 0; i < windowSize; i++) {
+
+        rotatedTags.push(
+            uniqueTags[
+                (start + i) % uniqueTags.length
+            ]
         );
     }
+
+    return rotatedTags;
+}
 
 
     // ========================================================
@@ -9348,21 +9393,27 @@ async function buildWarmSocialFeed(
              * Warm cache always starts from a fresh provider page.
              * Android's normal pagination cursor is untouched.
              */
-            const results =
-                await Promise.allSettled([
+           const discoveryCursor =
+    warmDiscoveryCursors.get(country) || {
+        bluesky: null,
+        mastodon: null
+    };
 
-                    fetchBlueskyVlogs(
-                        country,
-                        20,
-                        null
-                    ),
+const results =
+    await Promise.allSettled([
 
-                    fetchMastodonVlogs(
-                        country,
-                        20,
-                        null
-                    )
-                ]);
+        fetchBlueskyVlogs(
+            country,
+            30,
+            discoveryCursor.bluesky
+        ),
+
+        fetchMastodonVlogs(
+            country,
+            30,
+            discoveryCursor.mastodon
+        )
+    ]);
 
 
             // ------------------------------------------------
@@ -9402,6 +9453,47 @@ async function buildWarmSocialFeed(
                 "fulfilled"
                     ? results[1].value
                     : null;
+
+            // --------------------------------------------------------
+// SAVE NEXT DISCOVERY PAGE FOR THE NEXT WARM REFRESH
+// --------------------------------------------------------
+
+const nextDiscoveryCursor = {
+    ...discoveryCursor
+};
+
+// Advance Bluesky only when its request succeeded.
+if (results[0].status === "fulfilled") {
+
+    nextDiscoveryCursor.bluesky =
+        blueskyResult?.hasMore &&
+        blueskyResult?.nextCursor
+            ? blueskyResult.nextCursor
+            : null;
+}
+
+// Advance Mastodon only when its request succeeded.
+if (results[1].status === "fulfilled") {
+
+    nextDiscoveryCursor.mastodon =
+        mastodonResult?.hasMore &&
+        mastodonResult?.nextCursor
+            ? mastodonResult.nextCursor
+            : null;
+}
+
+warmDiscoveryCursors.set(
+    country,
+    nextDiscoveryCursor
+);
+
+console.log(
+    `🔄 CONTINUOUS DISCOVERY CURSOR` +
+    ` | country=${country}` +
+    ` | blueskyNext=${Boolean(nextDiscoveryCursor.bluesky)}` +
+    ` | mastodonNext=${Boolean(nextDiscoveryCursor.mastodon)}`
+);
+            
 
 
             if (
@@ -9918,6 +10010,17 @@ for (const item of combinedCandidates) {
 
 const creatorCount =
     creatorVideoCounts.size;
+
+            const CREATOR_TARGET = 25;
+
+console.log(
+    `🎯 UNIQUE CREATOR TARGET` +
+    ` | country=${country}` +
+    ` | target=${CREATOR_TARGET}` +
+    ` | actual=${creatorCount}` +
+    ` | shortfall=${Math.max(0, CREATOR_TARGET - creatorCount)}` +
+    ` | videos=${videos.length}`
+);
 
 const verifiedLocalCount =
     country === "GLOBAL"
