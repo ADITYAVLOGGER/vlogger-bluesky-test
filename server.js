@@ -126,7 +126,8 @@ async function loadWarmDiscoveryCursors(countryCode) {
 
     const fallback = {
         bluesky: null,
-        mastodon: null
+        mastodon: null,
+        cityOffset: 0
     };
 
     if (!firebaseAdminReady) return fallback;
@@ -144,7 +145,11 @@ async function loadWarmDiscoveryCursors(countryCode) {
 
         const state = {
             bluesky: cleanText(data.bluesky) || null,
-            mastodon: cleanText(data.mastodon) || null
+            mastodon: cleanText(data.mastodon) || null,
+            cityOffset: Math.max(
+                0,
+                Math.floor(Number(data.cityOffset) || 0)
+            )
         };
 
         warmDiscoveryCursors.set(country, state);
@@ -153,7 +158,8 @@ async function loadWarmDiscoveryCursors(countryCode) {
             `💾 DISCOVERY CURSORS RESTORED` +
             ` | country=${country}` +
             ` | bluesky=${Boolean(state.bluesky)}` +
-            ` | mastodon=${Boolean(state.mastodon)}`
+            ` | mastodon=${Boolean(state.mastodon)}` +
+            ` | cityOffset=${state.cityOffset}`
         );
 
         return state;
@@ -5101,23 +5107,89 @@ function convertPost(
 async function fetchBlueskyVlogs(
     countryCode,
     requestedLimit,
-    encodedCursor = null
+    encodedCursor = null,
+    cityBatch = null
 ) {
 
-    const queries =
-        getCountryQueries(
-            countryCode
+    const baseQueries =
+    getCountryQueries(countryCode);
+
+
+// ========================================================
+// DECODE PAGINATION STATE
+// ========================================================
+
+const decodedState =
+    decodeBlueskyCursor(encodedCursor);
+
+
+// ========================================================
+// CITY SEARCH QUERIES
+// ========================================================
+
+const cityQueries =
+    encodedCursor && Array.isArray(decodedState.cityQueries)
+        ? decodedState.cityQueries
+        : Array.isArray(cityBatch?.cities)
+            ? cityBatch.cities.map(city => {
+
+                const cityName =
+                    cleanText(city?.name);
+
+                const countryName =
+                    getCountryDisplayName(countryCode);
+
+                if (!cityName || !countryName) return "";
+
+                return `${cityName} vlog ${countryName}`;
+
+            }).filter(Boolean)
+            : [];
+
+
+const cityNextOffset =
+    encodedCursor
+        ? Math.max(
+            0,
+            Math.floor(
+                Number(
+                    decodedState.cityNextOffset ??
+                    cityBatch?.nextOffset
+                ) || 0
+            )
+        )
+        : Math.max(
+            0,
+            Math.floor(
+                Number(cityBatch?.nextOffset) || 0
+            )
         );
+
+
+const queries = [
+    ...new Set([
+        ...baseQueries,
+        ...cityQueries
+    ])
+];
+
+
+console.log(
+    `🏙️ BLUESKY CITY SEARCH` +
+    ` | country=${countryCode}` +
+    ` | cities=${cityQueries.length}` +
+    ` | nextOffset=${cityNextOffset}`
+);
 
 
     // ========================================================
     // DECODE OUR OWN PAGINATION STATE
     // ========================================================
 
-    const decodedState =
-        decodeBlueskyCursor(
-            encodedCursor
-        );
+    // const decodedState =
+    //     decodeBlueskyCursor(
+    //         encodedCursor
+    //     );
 
 
     /*
@@ -9761,6 +9833,28 @@ async function buildWarmSocialFeed(
           const discoveryCursor =
     await loadWarmDiscoveryCursors(country);
 
+const cityBatch =
+    country !== "GLOBAL"
+        ? getCountryCityBatch(
+            country,
+            discoveryCursor.cityOffset,
+            4
+        )
+        : {
+            cities: [],
+            nextOffset: 0,
+            total: 0
+        };
+
+
+console.log(
+    `🌍 CITY DISCOVERY BATCH` +
+    ` | country=${country}` +
+    ` | offset=${discoveryCursor.cityOffset}` +
+    ` | totalCities=${cityBatch.total}` +
+    ` | selected=${cityBatch.cities.map(city => city.name).join(",")}`
+);
+            
 
 // Select 4 cities for this discovery cycle.
 const cityBatch =
