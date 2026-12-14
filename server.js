@@ -9857,19 +9857,6 @@ console.log(
             
 
 // Select 4 cities for this discovery cycle.
-const cityBatch =
-    country !== "GLOBAL"
-        ? getCountryCityBatch(
-            country,
-            discoveryCursor.cityOffset,
-            4
-        )
-        : {
-            cities: [],
-            nextOffset: 0,
-            total: 0
-        };
-
 
 console.log(
     `🌍 CITY DISCOVERY BATCH` +
