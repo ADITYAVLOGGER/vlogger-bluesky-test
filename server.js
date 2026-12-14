@@ -5622,6 +5622,22 @@ const vlogScore =
         await sleep(100);
     }
 
+    console.log(
+    `🦋 BLUESKY FILTER DIAGNOSTICS` +
+    ` | country=${countryCode}` +
+    ` | searches=${debug.searchesAttempted}` +
+    ` | successful=${debug.searchesSuccessful}` +
+    ` | posts=${debug.postsReceived}` +
+    ` | duplicates=${debug.duplicates}` +
+    ` | noVideo=${debug.noVideo}` +
+    ` | videosFound=${debug.videosFound}` +
+    ` | blocked=${debug.blocked}` +
+    ` | junkBlocked=${debug.junkBlocked}` +
+    ` | vlogRejected=${debug.vlogRejected}` +
+    ` | vlogPassed=${debug.vlogPassed}` +
+    ` | candidates=${unique.size}`
+);
+    
 
     // ========================================================
 // ENRICH TOP BLUESKY CREATORS WITH PROFILE METADATA
