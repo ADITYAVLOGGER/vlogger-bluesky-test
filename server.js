@@ -4149,6 +4149,253 @@ try {
 }
 
 
+
+// ============================================================
+// GLOBAL CITY DISCOVERY DATABASE
+// Source: cities15000.txt (GeoNames format)
+// ============================================================
+
+const CITY_DISCOVERY_DATABASE_PATH =
+    path.join(__dirname, "cities15000.txt");
+
+const CITY_DISCOVERY_BY_COUNTRY = new Map();
+
+const CITY_DISCOVERY_FEATURE_PRIORITY = {
+    PPLC: 10,
+    PPLA: 9,
+    PPLA2: 8,
+    PPLA3: 7,
+    PPLA4: 6,
+    PPLA5: 5,
+    PPL: 4,
+    PPLG: 3,
+    PPLS: 2
+};
+
+function normalizeCityDiscoveryName(value) {
+    return String(value || "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, " ")
+        .trim();
+}
+
+function loadCityDiscoveryDatabase() {
+
+    try {
+
+        if (!fs.existsSync(CITY_DISCOVERY_DATABASE_PATH)) {
+
+            console.error(
+                "⚠️ CITY DATABASE NOT FOUND | " +
+                CITY_DISCOVERY_DATABASE_PATH
+            );
+
+            return;
+        }
+
+        const raw = fs.readFileSync(
+            CITY_DISCOVERY_DATABASE_PATH,
+            "utf8"
+        );
+
+        const countryMap = new Map();
+
+        let validRows = 0;
+
+        for (const line of raw.split(/\r?\n/)) {
+
+            if (!line.trim()) continue;
+
+            const fields = line.split("\t");
+
+            // GeoNames format requires 19 fields.
+            if (fields.length < 19) continue;
+
+            const geonameId = cleanText(fields[0]);
+            const cityName = cleanText(fields[2] || fields[1]);
+            const latitude = Number(fields[4]);
+            const longitude = Number(fields[5]);
+
+            const featureClass = cleanText(fields[6]);
+            const featureCode = cleanText(fields[7]);
+
+            const countryCode =
+                cleanText(fields[8]).toUpperCase();
+
+            const population =
+                Math.max(0, Number(fields[14]) || 0);
+
+            const priority =
+                CITY_DISCOVERY_FEATURE_PRIORITY[featureCode];
+
+            if (
+                !geonameId ||
+                !cityName ||
+                !/^[A-Z]{2}$/.test(countryCode) ||
+                featureClass !== "P" ||
+                priority === undefined ||
+                !Number.isFinite(latitude) ||
+                !Number.isFinite(longitude)
+            ) {
+                continue;
+            }
+
+            const city = {
+                geonameId,
+                name: cityName,
+                countryCode,
+                admin1Code: cleanText(fields[10]),
+                population,
+                latitude,
+                longitude,
+                featureCode,
+                timezone: cleanText(fields[17])
+            };
+
+            if (!countryMap.has(countryCode)) {
+                countryMap.set(countryCode, []);
+            }
+
+            countryMap.get(countryCode).push(city);
+
+            validRows++;
+        }
+
+        let uniqueCityCount = 0;
+
+        for (const [country, cities] of countryMap) {
+
+            // Largest cities and administrative centres first.
+            cities.sort((a, b) => {
+
+                if (b.population !== a.population) {
+                    return b.population - a.population;
+                }
+
+                const priorityDifference =
+                    CITY_DISCOVERY_FEATURE_PRIORITY[b.featureCode] -
+                    CITY_DISCOVERY_FEATURE_PRIORITY[a.featureCode];
+
+                if (priorityDifference !== 0) {
+                    return priorityDifference;
+                }
+
+                return a.name.localeCompare(b.name);
+            });
+
+            // Avoid searching identical city names repeatedly.
+            const uniqueCities = new Map();
+
+            for (const city of cities) {
+
+                const key =
+                    normalizeCityDiscoveryName(city.name);
+
+                if (!key || uniqueCities.has(key)) continue;
+
+                uniqueCities.set(key, city);
+            }
+
+            const finalCities =
+                Array.from(uniqueCities.values());
+
+            CITY_DISCOVERY_BY_COUNTRY.set(
+                country,
+                finalCities
+            );
+
+            uniqueCityCount += finalCities.length;
+        }
+
+        console.log(
+            "🌍 CITY DISCOVERY DATABASE READY" +
+            ` | countries=${CITY_DISCOVERY_BY_COUNTRY.size}` +
+            ` | validRows=${validRows}` +
+            ` | uniqueCities=${uniqueCityCount}`
+        );
+
+    } catch (error) {
+
+        console.error(
+            "❌ CITY DATABASE LOAD FAILED |",
+            error?.message || error
+        );
+    }
+}
+
+
+// Load once when backend starts.
+loadCityDiscoveryDatabase();
+
+
+// ============================================================
+// GET ROTATING CITY BATCH
+// ============================================================
+
+function getCountryCityBatch(
+    countryCode,
+    offset = 0,
+    batchSize = 4
+) {
+
+    const country =
+        cleanText(countryCode).toUpperCase();
+
+    if (!/^[A-Z]{2}$/.test(country)) {
+        return {
+            cities: [],
+            nextOffset: 0,
+            total: 0
+        };
+    }
+
+    const cities =
+        CITY_DISCOVERY_BY_COUNTRY.get(country) || [];
+
+    if (cities.length === 0) {
+        return {
+            cities: [],
+            nextOffset: 0,
+            total: 0
+        };
+    }
+
+    const safeOffset =
+        Math.max(0, Math.floor(Number(offset) || 0));
+
+    const safeBatchSize =
+        Math.max(1, Math.min(
+            12,
+            Math.floor(Number(batchSize) || 4)
+        ));
+
+    const start =
+        safeOffset % cities.length;
+
+    const selected = [];
+
+    for (
+        let i = 0;
+        i < Math.min(safeBatchSize, cities.length);
+        i++
+    ) {
+
+        selected.push(
+            cities[(start + i) % cities.length]
+        );
+    }
+
+    return {
+        cities: selected,
+        nextOffset: (start + selected.length) % cities.length,
+        total: cities.length
+    };
+}
+
+
+
 function getCountryDisplayName(countryCode) {
     const code = cleanText(countryCode).toUpperCase();
 
