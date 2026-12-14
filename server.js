@@ -182,9 +182,16 @@ async function saveWarmDiscoveryCursors(countryCode, cursors) {
         cleanText(countryCode).toUpperCase();
 
     const state = {
-        bluesky: cleanText(cursors?.bluesky) || null,
-        mastodon: cleanText(cursors?.mastodon) || null
-    };
+    bluesky: cleanText(cursors?.bluesky) || null,
+    mastodon: cleanText(cursors?.mastodon) || null,
+
+    cityOffset: Math.max(
+        0,
+        Math.floor(
+            Number(cursors?.cityOffset) || 0
+        )
+    )
+};
 
     // Keep in-memory state even if Firestore is unavailable.
     warmDiscoveryCursors.set(country, state);
@@ -199,10 +206,12 @@ async function saveWarmDiscoveryCursors(countryCode, cursors) {
             .set(
                 {
                     country,
-                    bluesky: state.bluesky,
-                    mastodon: state.mastodon,
-                    updatedAt:
-                        admin.firestore.FieldValue.serverTimestamp()
+bluesky: state.bluesky,
+mastodon: state.mastodon,
+cityOffset: state.cityOffset,
+
+updatedAt:
+    admin.firestore.FieldValue.serverTimestamp()
                 },
                 { merge: true }
             );
@@ -211,6 +220,7 @@ async function saveWarmDiscoveryCursors(countryCode, cursors) {
             `💾 DISCOVERY CURSORS SAVED` +
             ` | country=${country}` +
             ` | bluesky=${Boolean(state.bluesky)}` +
+            ` | cityOffset=${state.cityOffset}` +
             ` | mastodon=${Boolean(state.mastodon)}`
         );
 
@@ -5587,6 +5597,15 @@ const vlogScore =
 
                 debug.vlogRejected++;
 
+
+                console.log(
+    `📉 BLUESKY LOW VLOG` +
+    ` | score=${vlogScore}` +
+    ` | query=${query}` +
+    ` | creator=${cleanText(post?.author?.handle)}` +
+    ` | text=${text.substring(0, 300)}`
+);
+                
                 continue;
             }
             
