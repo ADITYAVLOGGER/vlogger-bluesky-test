@@ -636,6 +636,18 @@ async function recordDiscoveredCreators(
                             item?.countryConfidence
                         )
                     );
+                existing.creatorCountryConfidence = Math.max(
+    safeNumber(existing.creatorCountryConfidence),
+    safeNumber(item?.creatorCountryConfidence)
+);
+
+if (
+    cleanText(item?.creatorCountry).toUpperCase() === country &&
+    safeNumber(item?.creatorCountryConfidence) >= 70
+) {
+    existing.creatorCountry = country;
+}
+                
 
                 continue;
             }
@@ -659,6 +671,15 @@ async function recordDiscoveredCreators(
                         item?.countryScore ??
                         item?.countryConfidence
                     ),
+
+                creatorCountry:
+    cleanText(item?.creatorCountry).toUpperCase() === country &&
+    safeNumber(item?.creatorCountryConfidence) >= 70
+        ? country
+        : "UNKNOWN",
+
+creatorCountryConfidence:
+    safeNumber(item?.creatorCountryConfidence),
 
                 creatorAccountId:
     cleanText(item?.creatorAccountId),
@@ -764,6 +785,19 @@ creatorInstanceHost:
                     updates.lastDiscoveryCountedAt =
                         FieldValue.serverTimestamp();
                 }
+
+                if (
+    /^[A-Z]{2}$/.test(country) &&
+    creator.creatorCountry === country &&
+    creator.creatorCountryConfidence >= 70
+) {
+    updates.creatorCountries =
+        FieldValue.arrayUnion(country);
+
+    updates.creatorCountryConfidenceByCode = {
+        [country]: creator.creatorCountryConfidence
+    };
+}
 
                 if (creator.language) {
                     updates.lastLanguage = creator.language;
@@ -900,8 +934,19 @@ async function loadSavedCreators(provider, countryCode, maxCreators = 12) {
                         Array.isArray(item.countries) &&
                         item.countries.includes(country);
 
-                    return verifiedCountry ||
-                           confidence >= 35;
+                    const creatorConfidence = Math.max(
+    safeNumber(item.creatorCountryConfidenceByCode?.[country]),
+    safeNumber(item.creatorCountryConfidence)
+);
+
+const verifiedCreatorCountry =
+    Array.isArray(item.creatorCountries) &&
+    item.creatorCountries.includes(country);
+
+return verifiedCreatorCountry ||
+       creatorConfidence >= 70 ||
+       verifiedCountry ||
+       confidence >= 35;
                 });
 
             creators.push(...matchedCreators);
@@ -921,6 +966,20 @@ async function loadSavedCreators(provider, countryCode, maxCreators = 12) {
             const bConfidence = safeNumber(
                 b.countryConfidenceByCode?.[country]
             );
+
+            const aCreatorConfidence = Math.max(
+    safeNumber(a.creatorCountryConfidenceByCode?.[country]),
+    safeNumber(a.creatorCountryConfidence)
+);
+
+const bCreatorConfidence = Math.max(
+    safeNumber(b.creatorCountryConfidenceByCode?.[country]),
+    safeNumber(b.creatorCountryConfidence)
+);
+
+if (bCreatorConfidence !== aCreatorConfidence) {
+    return bCreatorConfidence - aCreatorConfidence;
+}
 
             if (bConfidence !== aConfidence) {
                 return bConfidence - aConfidence;
