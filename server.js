@@ -5303,30 +5303,47 @@ junkBlocked: 0,
          * usko dobara latest se start nahi karna.
          */
 
-        if (
-            !firstPage &&
-            !Object.prototype.hasOwnProperty.call(
-                untilMap,
-                query
-            )
-        ) {
+        const isNewCityQuery =
+    cityQueries.includes(query) &&
+    !Object.prototype.hasOwnProperty.call(
+        untilMap,
+        query
+    );
 
-            console.log(
-                `⏭️ BLUESKY QUERY EXHAUSTED` +
-                ` | query=${query}`
-            );
+if (
+    !firstPage &&
+    !Object.prototype.hasOwnProperty.call(
+        untilMap,
+        query
+    ) &&
+    !isNewCityQuery
+) {
 
-            continue;
-        }
+    console.log(
+        `⏭️ BLUESKY QUERY EXHAUSTED` +
+        ` | query=${query}`
+    );
+
+    continue;
+}
+
+if (isNewCityQuery) {
+
+    console.log(
+        `🏙️ BLUESKY NEW CITY QUERY` +
+        ` | query=${query}` +
+        ` | startingFrom=LATEST`
+    );
+}
 
 
         debug.searchesAttempted++;
 
 
         const queryUntil =
-            firstPage
-                ? null
-                : untilMap[query];
+    firstPage || isNewCityQuery
+        ? null
+        : untilMap[query];
 
 
         const search =
