@@ -4272,37 +4272,27 @@ function getCountryCityBatch(
 // ============================================================
 
 const CITY_DISCOVERY_QUERY_TOPICS = [
-
-    // Daily life
-    "vlog",
-    "daily life vlog",
     "day in my life",
-    "morning routine",
-    "weekend vlog",
-    "college life vlog",
-    "work life vlog",
-
-    // Travel and places
-    "travel vlog",
-    "road trip vlog",
-    "city life",
-    "local culture vlog",
-    "village life vlog",
-
-    // Food
-    "food vlog",
-    "street food",
-    "local food vlog",
-    "cooking vlog",
-
-    // Lifestyle and entertainment
-    "lifestyle vlog",
+    "daily vlog",
     "mini vlog",
+    "daily life",
+    "my daily routine",
+    "weekend vlog",
+    "college life",
+    "student life",
+    "work life",
+    "morning routine",
+    "evening routine",
+    "food vlog",
+    "what i eat in a day",
+    "street food vlog",
+    "travel vlog",
+    "local market",
+    "city life",
     "family vlog",
-    "shopping vlog"
-
+    "shopping vlog",
+    "village life"
 ];
-
 
 function getDynamicCityQueries(
     countryCode,
@@ -4360,24 +4350,37 @@ function getDynamicCityQueries(
             (rotationWindow + geonameSeed) %
             CITY_DISCOVERY_QUERY_TOPICS.length;
 
-        for (
-            let i = 0;
-            i < safeTopicCount;
-            i++
-        ) {
+        // ========================================================
+// PATCH 2 — GENUINE CITY VLOG DISCOVERY
+// ========================================================
 
-            const topic =
-                CITY_DISCOVERY_QUERY_TOPICS[
-                    (
-                        startIndex + i * 4
-                    ) %
-                    CITY_DISCOVERY_QUERY_TOPICS.length
-                ];
+for (
+    let i = 0;
+    i < safeTopicCount;
+    i++
+) {
 
-            queries.push(
-                `${cityName} ${topic} ${countryName}`
-            );
-        }
+    const topic =
+        CITY_DISCOVERY_QUERY_TOPICS[
+            (
+                startIndex + i * 4
+            ) %
+            CITY_DISCOVERY_QUERY_TOPICS.length
+        ];
+
+    if (i === 0) {
+
+        queries.push(
+            `${cityName} vlog`
+        );
+
+    } else {
+
+        queries.push(
+            `${topic} ${cityName}`
+        );
+    }
+}
     }
 
     return [
