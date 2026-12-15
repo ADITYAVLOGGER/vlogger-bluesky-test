@@ -312,8 +312,14 @@ function saveWarmSocialCache(
         );
 
 
-    const unique =
-        new Map();
+   const unique =
+    new Map();
+
+// Safe video posts se creator discovery.
+// Low vlog-score posts yahan sirf creator verification ke liye rahenge;
+// unhe final feed mein automatically add nahi kiya jayega.
+const creatorSeeds =
+    new Map();
 
 
     /*
@@ -5496,7 +5502,7 @@ if (
             // ------------------------------------------------
 
             if (
-                unique.has(id)
+               creatorSeeds.has(id)
             ) {
 
                 debug.duplicates++;
@@ -5584,39 +5590,21 @@ if (
 // VLOG SCORE
 // ------------------------------------------------
 
+// ------------------------------------------------
+// VLOG SCORE
+// ------------------------------------------------
+
 const vlogScore =
     calculateVlogScore(
         post
     );
 
 
+// ------------------------------------------------
+// CONVERT SAFE VIDEO POST
+// ------------------------------------------------
 
-            if (
-                vlogScore < 30
-            ) {
-
-                debug.vlogRejected++;
-
-
-                console.log(
-    `📉 BLUESKY LOW VLOG` +
-    ` | score=${vlogScore}` +
-    ` | query=${query}` +
-    ` | creator=${cleanText(post?.author?.handle)}` +
-    ` | text=${text.substring(0, 300)}`
-);
-                
-                continue;
-            }
-            
-            debug.vlogPassed++;
-
-
-            // ------------------------------------------------
-            // CONVERT
-            // ------------------------------------------------
-
-           const candidate =
+const candidate =
     convertPost(
         post,
         video,
@@ -5625,10 +5613,42 @@ const vlogScore =
     );
 
 
-            unique.set(
-                id,
-                candidate
-            );
+// ------------------------------------------------
+// CREATOR SEED
+// ------------------------------------------------
+
+// Profile verification ke liye creator ko save karo,
+// even when this particular video has a low vlog score.
+creatorSeeds.set(
+    id,
+    candidate
+);
+
+
+// ------------------------------------------------
+// QUALITY GATE — KEEP EXISTING THRESHOLD
+// ------------------------------------------------
+
+if (
+    vlogScore < 30
+) {
+
+    debug.vlogRejected++;
+
+    continue;
+}
+
+debug.vlogPassed++;
+
+
+// ------------------------------------------------
+// ONLY QUALITY-PASSED VIDEOS ENTER THE FEED
+// ------------------------------------------------
+
+unique.set(
+    id,
+    candidate
+);
         }
 
 
@@ -5669,7 +5689,7 @@ const isCountryRequest =
 if (isCountryRequest) {
 
     const creatorCandidates =
-    Array.from(unique.values())
+    Array.from(creatorSeeds.values())
         .sort((a, b) => {
 
             if (b.countryScore !== a.countryScore) {
@@ -5848,32 +5868,39 @@ if (isCountryRequest) {
     // COUNTRY TIERS
     // ========================================================
 
-    const strongCountry =
-        ranked.filter(
-            item =>
-                item.countryScore >= 60
-        );
+    // ========================================================
+// COUNTRY TIERS — POST + VERIFIED CREATOR SIGNAL
+// ========================================================
+
+const hasVerifiedCreatorCountry = item =>
+    safeNumber(
+        item?.creatorCountryConfidence
+    ) >= 70;
 
 
-    // const possibleCountry =
-    //     ranked.filter(
-    //         item =>
-    //             item.countryScore >= 30 &&
-    //             item.countryScore < 60
-    //     );
-
-    const possibleCountry =
+const strongCountry =
     ranked.filter(
         item =>
+            hasVerifiedCreatorCountry(item) ||
+            item.countryScore >= 60
+    );
+
+
+const possibleCountry =
+    ranked.filter(
+        item =>
+            !hasVerifiedCreatorCountry(item) &&
             item.countryScore >= 35 &&
             item.countryScore < 60
     );
 
-    const weakCountry =
-        ranked.filter(
-            item =>
-                item.countryScore < 30
-        );
+
+const weakCountry =
+    ranked.filter(
+        item =>
+            !hasVerifiedCreatorCountry(item) &&
+            item.countryScore < 30
+    );
 
 
     // ========================================================
