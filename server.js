@@ -4275,23 +4275,23 @@ const CITY_DISCOVERY_QUERY_TOPICS = [
     "day in my life",
     "daily vlog",
     "mini vlog",
-    "daily life",
-    "my daily routine",
+    "daily routine",
+    "morning routine",
     "weekend vlog",
     "college life",
     "student life",
     "work life",
-    "morning routine",
-    "evening routine",
-    "food vlog",
-    "what i eat in a day",
-    "street food vlog",
-    "travel vlog",
-    "local market",
-    "city life",
     "family vlog",
+    "food vlog",
+    "street food",
+    "local food",
+    "travel vlog",
+    "city life",
+    "village life",
     "shopping vlog",
-    "village life"
+    "local market",
+    "what i eat in a day",
+    "weekend life"
 ];
 
 function getDynamicCityQueries(
@@ -4299,50 +4299,35 @@ function getDynamicCityQueries(
     cityBatch,
     topicsPerCity = 2
 ) {
+    const cities = Array.isArray(cityBatch?.cities)
+        ? cityBatch.cities
+        : [];
 
-    const cities =
-        Array.isArray(cityBatch?.cities)
-            ? cityBatch.cities
-            : [];
+    const safeTopicCount = Math.max(
+        1,
+        Math.min(2, Math.floor(Number(topicsPerCity) || 2))
+    );
 
-    const safeTopicCount =
-        Math.max(
-            1,
-            Math.min(
-                3,
-                Math.floor(Number(topicsPerCity) || 2)
-            )
-        );
-
-    // Change topics every 6 hours.
-    const rotationWindow =
-        Math.floor(
-            Date.now() / (6 * 60 * 60 * 1000)
-        );
+    const rotationWindow = Math.floor(
+        Date.now() / (6 * 60 * 60 * 1000)
+    );
 
     const queries = [];
 
     for (const city of cities) {
-
-        const cityName =
-            cleanText(city?.name);
+        const cityName = cleanText(city?.name);
 
         const cityCountry =
             cleanText(city?.countryCode).toUpperCase() ||
             cleanText(countryCode).toUpperCase();
 
-        const countryName =
-            getCountryDisplayName(cityCountry);
+        const countryName = getCountryDisplayName(cityCountry);
 
-        if (!cityName || !countryName) {
-            continue;
-        }
+        if (!cityName || !countryName) continue;
 
-        const geonameSeed =
-            Number(city?.geonameId) ||
+        const geonameSeed = Number(city?.geonameId) ||
             cityName.split("").reduce(
-                (total, char) =>
-                    total + char.charCodeAt(0),
+                (total, char) => total + char.charCodeAt(0),
                 0
             );
 
@@ -4350,42 +4335,26 @@ function getDynamicCityQueries(
             (rotationWindow + geonameSeed) %
             CITY_DISCOVERY_QUERY_TOPICS.length;
 
-        // ========================================================
-// PATCH 2 — GENUINE CITY VLOG DISCOVERY
-// ========================================================
-
-for (
-    let i = 0;
-    i < safeTopicCount;
-    i++
-) {
-
-    const topic =
-        CITY_DISCOVERY_QUERY_TOPICS[
-            (
-                startIndex + i * 4
-            ) %
-            CITY_DISCOVERY_QUERY_TOPICS.length
-        ];
-
-    if (i === 0) {
-
+        // Direct city vlog discovery
         queries.push(
-            `${cityName} vlog`
+            `${cityName} vlog ${countryName}`
         );
 
-    } else {
+        // One rotating high-intent vlog category
+        for (let i = 1; i < safeTopicCount; i++) {
+            const topic =
+                CITY_DISCOVERY_QUERY_TOPICS[
+                    (startIndex + i) %
+                    CITY_DISCOVERY_QUERY_TOPICS.length
+                ];
 
-        queries.push(
-            `${topic} ${cityName}`
-        );
-    }
-}
+            queries.push(
+                `${topic} ${cityName} ${countryName}`
+            );
+        }
     }
 
-    return [
-        ...new Set(queries)
-    ];
+    return [...new Set(queries)];
 }
 
 function getCountryDisplayName(countryCode) {
