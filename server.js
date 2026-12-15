@@ -5199,6 +5199,42 @@ console.log(
             ? decodedState.untils
             : {};
 
+// ========================================================
+// PATCH 1 — TRACK EXHAUSTED BLUESKY QUERIES
+// ========================================================
+
+const exhaustedQueries = new Set(
+    Array.isArray(decodedState.exhaustedQueries)
+        ? decodedState.exhaustedQueries
+            .map(query => cleanText(query))
+            .filter(Boolean)
+        : []
+);
+
+
+// Legacy cursor migration:
+// Old cursors did not store exhausted queries.
+// Their city queries without an active until were
+// already searched in the previous cycle.
+
+if (
+    encodedCursor &&
+    !Array.isArray(decodedState.exhaustedQueries)
+) {
+
+    for (const query of cityQueries) {
+
+        if (
+            !Object.prototype.hasOwnProperty.call(
+                untilMap,
+                query
+            )
+        ) {
+            exhaustedQueries.add(query);
+        }
+    }
+}
+    
 
     const previouslyReturned =
         new Set(
@@ -5289,7 +5325,8 @@ junkBlocked: 0,
     !Object.prototype.hasOwnProperty.call(
         untilMap,
         query
-    );
+    ) &&
+    !exhaustedQueries.has(query);
 
 if (
     !firstPage &&
@@ -5386,15 +5423,30 @@ if (
          * save our own timestamp boundary.
          */
 
-        if (
-            search.status === 200 &&
-            search.hasMore &&
-            search.nextUntil
-        ) {
+       // ========================================================
+// PATCH 1 — SAVE QUERY PAGINATION STATUS
+// ========================================================
 
-            nextUntilMap[query] =
-                search.nextUntil;
-        }
+if (search.status === 200) {
+
+    if (
+        search.hasMore &&
+        search.nextUntil
+    ) {
+
+        nextUntilMap[query] =
+            search.nextUntil;
+
+        exhaustedQueries.delete(query);
+
+    } else {
+
+        // Search completed. Do not repeat this query
+        // during the same pagination cycle.
+
+        exhaustedQueries.add(query);
+    }
+}
 
 
         // ====================================================
@@ -5987,6 +6039,8 @@ console.log(
 
             seen:
                 seenForNextPage,
+            exhaustedQueries:
+    Array.from(exhaustedQueries).slice(-100),
 
             cityQueries:
                 cityQueries,
