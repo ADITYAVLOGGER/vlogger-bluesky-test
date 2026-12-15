@@ -2023,226 +2023,77 @@ async function fetchBlueskyVideoFeed(
 // ============================================================
 
 
-
-
-function getCountryQueries(
-    countryCode
+function getRotatingCountryQueryBatch(
+    countryCode,
+    allQueries,
+    batchSize = 10
 ) {
-
-    const country =
-        cleanText(countryCode)
-            .toUpperCase();
-
-    switch (country) {
-
-        // ====================================================
-        // INDIA
-        // ====================================================
-
-        case "IN":
-
-    return [
-
-        // India-wide vlog discovery
-        "india vlog",
-        "indian vlog",
-        "indian vlogger",
-        "hindi vlog",
-        "भारत vlog",
-
-        // Daily life
-        "day in my life india",
-        "daily life india",
-        "college life india",
-        "indian family vlog",
-
-        // Regional discovery
-        "delhi vlog",
-        "mumbai vlog",
-        "bangalore vlog",
-        "chennai vlog",
-        "hyderabad vlog",
-        "kolkata vlog",
-        "patna vlog",
-        "bihar vlog",
-        "kerala vlog",
-        "gujarat vlog",
-        "punjabi vlog",
-
-        // Indian language discovery
-        "tamil vlog india",
-        "telugu vlog india",
-        "bengali vlog india",
-        "marathi vlog india",
-
-        // Lifestyle
-        "street food india",
-        "travel india"
+    const queries = [
+        ...new Set(
+            (Array.isArray(allQueries) ? allQueries : [])
+                .map(query => cleanText(query).toLowerCase())
+                .filter(Boolean)
+        )
     ];
 
-        // ====================================================
-        // JAPAN
-        // ====================================================
+    if (queries.length <= batchSize) {
+        return queries;
+    }
 
-        case "JP":
+    // Rotate query batch every 6 hours.
+    const rotationWindow = Math.floor(
+        Date.now() / (6 * 60 * 60 * 1000)
+    );
 
-            return [
-                "japan vlog",
-                "japanese vlog",
-                "japan daily life",
-                "day in my life japan",
-                "tokyo vlog",
-                "japan travel",
-                "life in japan"
-            ];
+    const countrySeed = String(countryCode || "")
+        .toUpperCase()
+        .split("")
+        .reduce((total, char) => total + char.charCodeAt(0), 0);
 
+    const startIndex =
+        (rotationWindow * batchSize + countrySeed) % queries.length;
 
-        // ====================================================
-        // UAE
-        // ====================================================
+    const selected = [];
 
-        case "AE":
+    for (let i = 0; i < batchSize; i++) {
+        selected.push(
+            queries[(startIndex + i) % queries.length]
+        );
+    }
 
-            return [
-                "dubai vlog",
-                "uae vlog",
-                "dubai daily life",
-                "day in my life dubai",
-                "life in dubai",
-                "dubai travel",
-                "dubai food"
-            ];
+    console.log(
+        `🔄 COUNTRY QUERY ROTATION` +
+        ` | country=${countryCode}` +
+        ` | total=${queries.length}` +
+        ` | selected=${selected.length}` +
+        ` | window=${rotationWindow}`
+    );
 
-
-        // ====================================================
-        // SOUTH KOREA
-        // ====================================================
-
-        case "KR":
-
-            return [
-                "korea vlog",
-                "korean vlog",
-                "seoul vlog",
-                "korea daily life",
-                "life in korea"
-            ];
+    return selected;
+}
 
 
-        // ====================================================
-        // UNITED STATES
-        // ====================================================
 
-        case "US":
-
-            return [
-                "usa vlog",
-                "american vlog",
-                "daily vlog",
-                "day in my life",
-                "life in america",
-                "usa travel"
-            ];
-
-
-        // ====================================================
-        // UNITED KINGDOM
-        // ====================================================
-
-        case "GB":
-
-            return [
-                "uk vlog",
-                "british vlog",
-                "london vlog",
-                "daily life uk",
-                "life in london"
-            ];
-
-
-        // ====================================================
-        // GERMANY
-        // ====================================================
-
-        case "DE":
-
-            return [
-                "germany vlog",
-                "german vlog",
-                "berlin vlog",
-                "daily life germany",
-                "leben in deutschland"
-            ];
-
-
-        // ====================================================
-        // FRANCE
-        // ====================================================
-
-        case "FR":
-
-            return [
-                "france vlog",
-                "french vlog",
-                "paris vlog",
-                "daily life france"
-            ];
-
-
-        // ====================================================
-        // BRAZIL
-        // ====================================================
-
-        case "BR":
-
-            return [
-                "brazil vlog",
-                "brasil vlog",
-                "daily life brazil",
-                "vida no brasil"
-            ];
-
-
-        // ====================================================
-        // GENERIC / OTHER COUNTRIES
-        // ====================================================
-
-        
-default: {
+function getCountryQueries(countryCode) {
 
     const countryName =
-        getCountryDisplayName(country);
+        getCountryDisplayName(countryCode);
 
     if (!countryName) {
-
         return [
             "daily vlog",
             "day in my life",
-            "travel vlog",
-            "food vlog",
-            "daily life",
-            "weekend vlog"
+            "travel vlog"
         ];
     }
 
+    // General country-level discovery only.
+    // City-specific queries are generated separately.
+
     return [
-
-        // Country-specific discovery
         `${countryName} vlog`,
-        `${countryName} daily life`,
-        `day in my life ${countryName}`,
-        `life in ${countryName}`,
-        `${countryName} travel`,
-        `${countryName} food`,
-
-        // Additional personal vlog discovery
-        "daily vlog",
-        "day in my life",
-        "minivlog"
+        `${countryName} daily life`
     ];
-}
-
-    }
 }
 
 
@@ -4416,7 +4267,123 @@ function getCountryCityBatch(
     };
 }
 
+// ============================================================
+// DYNAMIC CITY + VLOG TOPIC QUERY GENERATOR
+// ============================================================
 
+const CITY_DISCOVERY_QUERY_TOPICS = [
+
+    // Daily life
+    "vlog",
+    "daily life vlog",
+    "day in my life",
+    "morning routine",
+    "weekend vlog",
+    "college life vlog",
+    "work life vlog",
+
+    // Travel and places
+    "travel vlog",
+    "road trip vlog",
+    "city life",
+    "local culture vlog",
+    "village life vlog",
+
+    // Food
+    "food vlog",
+    "street food",
+    "local food vlog",
+    "cooking vlog",
+
+    // Lifestyle and entertainment
+    "lifestyle vlog",
+    "mini vlog",
+    "family vlog",
+    "shopping vlog"
+
+];
+
+
+function getDynamicCityQueries(
+    countryCode,
+    cityBatch,
+    topicsPerCity = 2
+) {
+
+    const cities =
+        Array.isArray(cityBatch?.cities)
+            ? cityBatch.cities
+            : [];
+
+    const safeTopicCount =
+        Math.max(
+            1,
+            Math.min(
+                3,
+                Math.floor(Number(topicsPerCity) || 2)
+            )
+        );
+
+    // Change topics every 6 hours.
+    const rotationWindow =
+        Math.floor(
+            Date.now() / (6 * 60 * 60 * 1000)
+        );
+
+    const queries = [];
+
+    for (const city of cities) {
+
+        const cityName =
+            cleanText(city?.name);
+
+        const cityCountry =
+            cleanText(city?.countryCode).toUpperCase() ||
+            cleanText(countryCode).toUpperCase();
+
+        const countryName =
+            getCountryDisplayName(cityCountry);
+
+        if (!cityName || !countryName) {
+            continue;
+        }
+
+        const geonameSeed =
+            Number(city?.geonameId) ||
+            cityName.split("").reduce(
+                (total, char) =>
+                    total + char.charCodeAt(0),
+                0
+            );
+
+        const startIndex =
+            (rotationWindow + geonameSeed) %
+            CITY_DISCOVERY_QUERY_TOPICS.length;
+
+        for (
+            let i = 0;
+            i < safeTopicCount;
+            i++
+        ) {
+
+            const topic =
+                CITY_DISCOVERY_QUERY_TOPICS[
+                    (
+                        startIndex + i * 4
+                    ) %
+                    CITY_DISCOVERY_QUERY_TOPICS.length
+                ];
+
+            queries.push(
+                `${cityName} ${topic} ${countryName}`
+            );
+        }
+    }
+
+    return [
+        ...new Set(queries)
+    ];
+}
 
 function getCountryDisplayName(countryCode) {
     const code = cleanText(countryCode).toUpperCase();
@@ -5143,24 +5110,21 @@ const decodedState =
 // CITY SEARCH QUERIES
 // ========================================================
 
+// ========================================================
+// DYNAMIC CITY SEARCH QUERIES
+// ========================================================
+
 const cityQueries =
-    encodedCursor && Array.isArray(decodedState.cityQueries)
+    encodedCursor &&
+    Array.isArray(decodedState.cityQueries)
+
         ? decodedState.cityQueries
-        : Array.isArray(cityBatch?.cities)
-            ? cityBatch.cities.map(city => {
 
-                const cityName =
-                    cleanText(city?.name);
-
-                const countryName =
-                    getCountryDisplayName(countryCode);
-
-                if (!cityName || !countryName) return "";
-
-                return `${cityName} vlog ${countryName}`;
-
-            }).filter(Boolean)
-            : [];
+        : getDynamicCityQueries(
+            countryCode,
+            cityBatch,
+            2
+        );
 
 
 const cityNextOffset =
