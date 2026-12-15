@@ -6175,7 +6175,7 @@ console.log(
                 cityQueries,
 
             cityNextOffset:
-                cityNextOffset
+                cityNextOffset,
 
             queryVersion: 2,
 
