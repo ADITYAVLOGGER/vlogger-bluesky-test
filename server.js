@@ -3671,7 +3671,7 @@ function calculateCountryScore(
         localLanguageMatches > 0
     ) {
 
-        score += 15;
+        score += 20;
     }
 
 
@@ -10312,24 +10312,34 @@ isAdult:
 // --------------------------------------------------------
 
 // Bluesky creators
-void recordDiscoveredCreators(
-    "bluesky",
-    country,
-    combined.filter(
-        item =>
-            cleanText(item.provider).toLowerCase() === "bluesky"
-    )
-);
+const registryEligibleVideos = combined.filter(item =>
+                isSafeSocialVideo(item) &&
+                (
+                    country === "GLOBAL" ||
+                    safeNumber(item.creatorCountryConfidence) >= 50 ||
+                    safeNumber(item.countryConfidence) >= 30
+                )
+            );
 
-// Mastodon creators
-void recordDiscoveredCreators(
-    "mastodon",
-    country,
-    combined.filter(
-        item =>
-            cleanText(item.provider).toLowerCase() === "mastodon"
-    )
-);
+            // Bluesky creators
+            void recordDiscoveredCreators(
+                "bluesky",
+                country,
+                registryEligibleVideos.filter(
+                    item =>
+                        cleanText(item.provider).toLowerCase() === "bluesky"
+                )
+            );
+
+            // Mastodon creators
+            void recordDiscoveredCreators(
+                "mastodon",
+                country,
+                registryEligibleVideos.filter(
+                    item =>
+                        cleanText(item.provider).toLowerCase() === "mastodon"
+                )
+            );
 
             
             // ------------------------------------------------
@@ -10407,107 +10417,176 @@ void recordDiscoveredCreators(
 // PATCH 3 — VERIFIED LOCAL CREATOR DIVERSITY
 // ====================================================
 
+function evaluateCreatorVlogProfile(creatorItems = []) {
+                const safeItems = Array.isArray(creatorItems)
+                    ? creatorItems.filter(isSafeSocialVideo)
+                    : [];
 
-const verifiedLocalVideos =
-    country === "GLOBAL"
-        ? allUniqueVideos
-        : allUniqueVideos.filter(item =>
-            cleanText(item.creatorCountry)
-                .toUpperCase() === country &&
-            safeNumber(item.creatorCountryConfidence) >= 70
-        );
+                if (safeItems.length === 0) {
+                    return {
+                        isGenuineVlogger: false,
+                        creatorVlogScore: 0,
+                        videoCount: 0
+                    };
+                }
 
-const countryRelevantVideos =
-    country === "GLOBAL"
-        ? allUniqueVideos
-        : allUniqueVideos.filter(item =>
-            cleanText(item.detectedCountry)
-                .toUpperCase() === country ||
-            safeNumber(item.countryConfidence) >= 35
-        );
+                const totalVlogScore = safeItems.reduce(
+                    (sum, item) => sum + safeNumber(item.vlogScore),
+                    0
+                );
+                const avgVlogScore = totalVlogScore / safeItems.length;
+                const maxVlogScore = Math.max(
+                    ...safeItems.map(item => safeNumber(item.vlogScore))
+                );
+                const strongVlogPosts = safeItems.filter(
+                    item => safeNumber(item.vlogScore) >= 35
+                ).length;
 
-const verifiedCreatorKeys = new Set(
-    verifiedLocalVideos
-        .map(getCreatorKey)
-        .filter(Boolean)
-);
+                const creatorVlogScore = Math.min(
+                    100,
+                    Math.round(
+                        avgVlogScore * 0.55 +
+                        maxVlogScore * 0.35 +
+                        Math.min(strongVlogPosts * 10, 20)
+                    )
+                );
 
-const discoveryVideos = [
-    ...verifiedLocalVideos,
-    ...countryRelevantVideos.filter(item =>
-        !verifiedCreatorKeys.has(getCreatorKey(item))
-    )
-];
+                const isGenuineVlogger =
+                    creatorVlogScore >= 32 ||
+                    strongVlogPosts >= 1 ||
+                    (safeItems.length >= 2 && avgVlogScore >= 25);
 
-console.log(
-    `🔎 CREATOR VERIFICATION` +
-    ` | country=${country}` +
-    ` | verifiedVideos=${verifiedLocalVideos.length}` +
-    ` | relevantVideos=${countryRelevantVideos.length}` +
-    ` | verifiedCreators=${verifiedCreatorKeys.size}`
-);
+                return {
+                    isGenuineVlogger,
+                    creatorVlogScore,
+                    videoCount: safeItems.length
+                };
+            }
 
-// Group videos by creator
-const localCreatorGroups = new Map();
+            const creatorBucketMap = new Map();
 
-for (const item of discoveryVideos) {
+            for (const item of allUniqueVideos) {
+                if (!isSafeSocialVideo(item)) continue;
 
-    const key = getCreatorKey(item);
+                const key = getCreatorKey(item);
+                if (!key) continue;
 
-    if (!key) continue;
+                if (!creatorBucketMap.has(key)) {
+                    creatorBucketMap.set(key, []);
+                }
+                creatorBucketMap.get(key).push(item);
+            }
 
-    if (!localCreatorGroups.has(key)) {
-        localCreatorGroups.set(key, []);
-    }
+            const verifiedLocalGroups = [];
+            const possibleLocalGroups = [];
+            const fallbackGlobalGroups = [];
 
-    localCreatorGroups.get(key).push(item);
-}
+            for (const [, items] of creatorBucketMap.entries()) {
+                const profileEval = evaluateCreatorVlogProfile(items);
+                const taggedItems = items.map(item => ({
+                    ...item,
+                    creatorVlogScore: profileEval.creatorVlogScore,
+                    isGenuineVlogger: profileEval.isGenuineVlogger
+                }));
 
-// Maximum 2 videos per creator, selected round-robin
-const localVideos = [];
+                const isVerifiedLocal =
+                    country !== "GLOBAL" &&
+                    taggedItems.some(
+                        item =>
+                            (
+                                cleanText(item.creatorCountry).toUpperCase() === country &&
+                                safeNumber(item.creatorCountryConfidence) >= 50
+                            ) ||
+                            safeNumber(item.countryConfidence) >= 60
+                    );
 
-const localGroups =
-    Array.from(localCreatorGroups.values());
+                const isPossibleLocal =
+                    country !== "GLOBAL" &&
+                    !isVerifiedLocal &&
+                    taggedItems.some(
+                        item =>
+                            cleanText(item.detectedCountry).toUpperCase() === country ||
+                            safeNumber(item.countryConfidence) >= 30
+                    );
 
-let localRound = 0;
+                if (country === "GLOBAL" || isVerifiedLocal) {
+                    verifiedLocalGroups.push(taggedItems);
+                } else if (isPossibleLocal && profileEval.isGenuineVlogger) {
+                    possibleLocalGroups.push(taggedItems);
+                } else if (profileEval.isGenuineVlogger) {
+                    fallbackGlobalGroups.push(taggedItems);
+                }
+            }
 
-while (localVideos.length < WARM_SOCIAL_CACHE_LIMIT) {
+            function collectRoundRobin(groups, maxItems, maxPerCreator = 2) {
+                const collected = [];
+                const perCreator = new Map();
+                let round = 0;
 
-    let added = false;
+                while (collected.length < maxItems) {
+                    let addedInRound = false;
 
-    for (const group of localGroups) {
+                    for (const group of groups) {
+                        const item = group[round];
+                        if (!item) continue;
 
-        const item = group[localRound];
+                        const cKey = getCreatorKey(item) || cleanText(item.uniqueId);
+                        const currentCount = perCreator.get(cKey) || 0;
+                        if (currentCount >= maxPerCreator) continue;
 
-        if (!item) continue;
+                        collected.push(item);
+                        perCreator.set(cKey, currentCount + 1);
+                        addedInRound = true;
 
-        localVideos.push(item);
-        added = true;
+                        if (collected.length >= maxItems) break;
+                    }
 
-        if (localVideos.length >= WARM_SOCIAL_CACHE_LIMIT) {
-            break;
-        }
-    }
+                    if (!addedInRound) break;
+                    round++;
+                }
 
-    if (!added) break;
+                return collected;
+            }
 
-    localRound++;
-}
+            const primaryLocalVideos = collectRoundRobin(
+                verifiedLocalGroups,
+                WARM_SOCIAL_CACHE_LIMIT,
+                2
+            );
 
-// ====================================================
-// PATCH 4 — STRICT COUNTRY-ONLY DISCOVERY
-// GLOBAL FALLBACK DISABLED
-// ====================================================
+            const secondaryLocalVideos = collectRoundRobin(
+                possibleLocalGroups,
+                Math.max(0, WARM_SOCIAL_CACHE_LIMIT - primaryLocalVideos.length),
+                2
+            );
 
-const globalVideos = [];
+            const localVideos = [
+                ...primaryLocalVideos,
+                ...secondaryLocalVideos
+            ].slice(0, WARM_SOCIAL_CACHE_LIMIT);
 
-console.log(
-    `🌍 COUNTRY-ONLY DISCOVERY` +
-    ` | country=${country}` +
-    ` | localCreators=${localGroups.length}` +
-    ` | localVideos=${localVideos.length}` +
-    ` | globalFallback=DISABLED`
-);
+            const neededFallback = Math.max(
+                0,
+                WARM_SOCIAL_CACHE_LIMIT - localVideos.length
+            );
+
+            const globalVideos =
+                country === "GLOBAL" || neededFallback === 0
+                    ? []
+                    : collectRoundRobin(
+                        fallbackGlobalGroups,
+                        neededFallback,
+                        1
+                    );
+
+            console.log(
+                `🌍 SMART COUNTRY + FALLBACK` +
+                ` | country=${country}` +
+                ` | verifiedGroups=${verifiedLocalGroups.length}` +
+                ` | possibleGroups=${possibleLocalGroups.length}` +
+                ` | localVideos=${localVideos.length}` +
+                ` | globalFallbackVideos=${globalVideos.length}`
+            );
 
                 // ====================================================
 // FINAL FEED: LOCAL FIRST, GLOBAL AFTER
