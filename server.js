@@ -318,8 +318,8 @@ function saveWarmSocialCache(
 // Safe video posts se creator discovery.
 // Low vlog-score posts yahan sirf creator verification ke liye rahenge;
 // unhe final feed mein automatically add nahi kiya jayega.
-const creatorSeeds =
-    new Map();
+// const creatorSeeds =
+//     new Map();
 
 
     /*
@@ -5281,7 +5281,8 @@ console.log(
 
     const unique =
         new Map();
-
+const creatorSeeds =
+    new Map();
 
     const debug = {
 
