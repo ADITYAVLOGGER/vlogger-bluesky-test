@@ -2074,26 +2074,161 @@ function getRotatingCountryQueryBatch(
 
 
 
+const COUNTRY_DISCOVERY_TAGS = {
+
+    IN: [
+        "#indiavlog",
+        "#indianvlogger",
+        "#hindivlog",
+        "#bengalivlog",
+        "#tamilvlog",
+        "#teluguvlog",
+        "#marathivlog",
+        "#malayalamvlog",
+        "#punjabivlog",
+        "#gujarativlog",
+        "#kannadavlog",
+        "#dayinmylife"
+    ],
+
+    JP: [
+        "#japanvlog",
+        "#日常vlog",
+        "#旅行",
+        "#食べ歩き",
+        "#日本の日常",
+        "#暮らし",
+        "#料理",
+        "#日常生活"
+    ],
+
+    DE: [
+        "#deutschlandvlog",
+        "#alltagsvlog",
+        "#tagesablauf",
+        "#reisevlog",
+        "#familienvlog",
+        "#studentenleben",
+        "#alltag",
+        "#minivlog"
+    ],
+
+    BR: [
+        "#vlogbrasil",
+        "#rotinadiaria",
+        "#minivlog",
+        "#viagem",
+        "#vidareal",
+        "#vlogbrasileiro",
+        "#diariovlog",
+        "#comidabrasileira"
+    ],
+
+    AE: [
+        "#uaevlog",
+        "#dubaivlog",
+        "#dubailife",
+        "#uaetravel",
+        "#abudhabivlog",
+        "#dailylife",
+        "#uaefood",
+        "#minivlog"
+    ]
+};
+
+
 function getCountryQueries(countryCode) {
 
+    const code =
+        cleanText(countryCode).toUpperCase();
+
     const countryName =
-        getCountryDisplayName(countryCode);
+        getCountryDisplayName(code);
 
     if (!countryName) {
-        return [
-            "daily vlog",
-            "day in my life",
-            "travel vlog"
-        ];
+
+        return getRotatingCountryQueryBatch(
+            "GLOBAL",
+            [
+                "daily vlog",
+                "day in my life",
+                "mini vlog",
+                "daily routine",
+                "morning routine",
+                "lifestyle vlog",
+                "#dailyvlog",
+                "#minivlog",
+                "#dayinmylife",
+                "#travelvlog"
+            ],
+            8
+        );
     }
 
-    // General country-level discovery only.
-    // City-specific queries are generated separately.
+    const compactCountry =
+        countryName
+            .toLowerCase()
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .replace(/[^a-z0-9]/g, "");
 
-    return [
+    const phraseQueries = [
+
         `${countryName} vlog`,
-        `${countryName} daily life`
+        `${countryName} daily vlog`,
+        `${countryName} day in my life`,
+        `${countryName} mini vlog`,
+        `${countryName} lifestyle vlog`,
+        `${countryName} food vlog`,
+        `${countryName} travel vlog`,
+        `${countryName} morning routine`
+
     ];
+
+    const localTags =
+        COUNTRY_DISCOVERY_TAGS[code] || [
+
+            `#${compactCountry}vlog`,
+            `#${compactCountry}daily`,
+            "#dailyvlog",
+            "#minivlog",
+            "#dayinmylife",
+            "#lifestylevlog",
+            "#travelvlog",
+            "#foodvlog"
+
+        ];
+
+    const selectedPhrases =
+        getRotatingCountryQueryBatch(
+            code,
+            phraseQueries,
+            4
+        );
+
+    const selectedTags =
+        getRotatingCountryQueryBatch(
+            `${code}_TAGS`,
+            localTags,
+            4
+        );
+
+    const finalQueries = [
+        ...new Set([
+            ...selectedPhrases,
+            ...selectedTags
+        ])
+    ];
+
+    console.log(
+        `🌍 COUNTRY QUERY GENERATOR` +
+        ` | country=${code}` +
+        ` | phrases=${selectedPhrases.length}` +
+        ` | hashtags=${selectedTags.length}` +
+        ` | total=${finalQueries.length}`
+    );
+
+    return finalQueries;
 }
 
 
@@ -5066,16 +5201,38 @@ async function fetchBlueskyVlogs(
     cityBatch = null
 ) {
 
-    const baseQueries =
-    getCountryQueries(countryCode);
+//     const baseQueries =
+//     getCountryQueries(countryCode);
 
 
-// ========================================================
-// DECODE PAGINATION STATE
-// ========================================================
+// // ========================================================
+// // DECODE PAGINATION STATE
+// // ========================================================
 
-const decodedState =
+// const decodedState =
+//     decodeBlueskyCursor(encodedCursor);
+
+    let decodedState =
     decodeBlueskyCursor(encodedCursor);
+
+if (
+    encodedCursor &&
+    Number(decodedState.queryVersion) !== 2
+) {
+
+    console.log(
+        "🔄 BLUESKY QUERY VERSION RESET"
+    );
+
+    encodedCursor = null;
+    decodedState = {};
+}
+
+const baseQueries =
+    encodedCursor &&
+    Array.isArray(decodedState.baseQueries)
+        ? decodedState.baseQueries
+        : getCountryQueries(countryCode);
 
 
 // ========================================================
@@ -6020,6 +6177,9 @@ console.log(
             cityNextOffset:
                 cityNextOffset
 
+            queryVersion: 2,
+
+baseQueries: baseQueries,
         })
         : null;
 
@@ -8476,25 +8636,6 @@ async function fetchMastodonVlogs(
         decodeMastodonCursor(
             encodedCursor
         );
-
-
-    /*
-     * Cursor structure:
-     *
-     * {
-     *     cursors: {
-     *         india: "115...",
-     *         vlog: "115...",
-     *         travel: "115..."
-     *     },
-     *
-     *     seen: [
-     *         "https://...",
-     *         "https://..."
-     *     ]
-     * }
-     */
-
 
     const cursorMap =
         decodedState &&
