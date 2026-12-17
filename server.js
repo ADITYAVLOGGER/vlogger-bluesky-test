@@ -5776,7 +5776,7 @@ creatorSeeds.set(
 // ------------------------------------------------
 
 if (
-    vlogScore < 30
+    vlogScore < 20
 ) {
 
     debug.vlogRejected++;
@@ -6036,7 +6036,7 @@ const possibleCountry =
     ranked.filter(
         item =>
             !hasVerifiedCreatorCountry(item) &&
-            item.countryScore >= 35 &&
+            item.countryScore >= 20 &&
             item.countryScore < 60
     );
 
@@ -6045,7 +6045,7 @@ const weakCountry =
     ranked.filter(
         item =>
             !hasVerifiedCreatorCountry(item) &&
-            item.countryScore < 30
+            item.countryScore < 20
     );
 
 
@@ -9314,7 +9314,7 @@ if (
 
 
             if (
-                vlogScore < 35
+                vlogScore < 24
             ) {
 
                 lowVlogScore++;
@@ -10642,9 +10642,9 @@ function evaluateCreatorVlogProfile(creatorItems = []) {
 
                 if (country === "GLOBAL" || isVerifiedLocal) {
                     verifiedLocalGroups.push(taggedItems);
-                } else if (isPossibleLocal && profileEval.isGenuineVlogger) {
+                } else if (isPossibleLocal) {
                     possibleLocalGroups.push(taggedItems);
-                } else if (profileEval.isGenuineVlogger) {
+                } else {
                     fallbackGlobalGroups.push(taggedItems);
                 }
             }
