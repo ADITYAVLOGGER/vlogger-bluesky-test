@@ -10217,7 +10217,16 @@ console.log(
                 )
                     ? mastodonResult.videos
                     : [];
-
+console.log(
+    `📊 WARM PROVIDER REPORT` +
+    ` | country=${country}` +
+    ` | blueskyReturned=${blueskyVideos.length}` +
+    ` | mastodonReturned=${mastodonVideos.length}` +
+    ` | blueskyHasMore=${Boolean(blueskyResult?.hasMore)}` +
+    ` | mastodonHasMore=${Boolean(mastodonResult?.hasMore)}` +
+    ` | blueskyStatus=${results[0].status}` +
+    ` | mastodonStatus=${results[1].status}`
+);
 
             // ------------------------------------------------
             // NORMALIZE PROVIDER OUTPUT
