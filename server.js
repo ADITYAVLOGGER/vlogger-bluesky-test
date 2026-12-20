@@ -32,7 +32,7 @@ const WARM_SOCIAL_CACHE_STALE_MS =
     60 * 60 * 1000; // stale fallback up to 1 hour
 
 const WARM_SOCIAL_CACHE_LIMIT =
-    40;
+    120;
 
 /*
  * country -> {
@@ -11648,7 +11648,7 @@ if (
                 ) || 20,
                 1
             ),
-            40
+            120
         );
 
 
