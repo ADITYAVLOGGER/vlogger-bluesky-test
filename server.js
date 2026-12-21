@@ -1684,12 +1684,12 @@ async function searchPosts(
 
 
             return {
-                query,
-                status: response.status,
-                posts: [],
-                nextUntil: until || null,
-                hasMore: false
-            };
+    query,
+    status: 0,
+    posts: [],
+    nextUntil: until || null,
+    hasMore: false
+};
         }
 
 
@@ -1793,7 +1793,7 @@ const boundaryMovedBackward =
 
 
 const hasMore =
-    posts.length >= SEARCH_LIMIT &&
+    posts.length > 0 &&
     nextUntil !== null &&
     boundaryMovedBackward;
 
