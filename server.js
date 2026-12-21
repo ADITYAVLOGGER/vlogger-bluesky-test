@@ -1793,7 +1793,7 @@ const boundaryMovedBackward =
 
 
 const hasMore =
-    posts.length > 0 &&
+    posts.length >= SEARCH_LIMIT &&
     nextUntil !== null &&
     boundaryMovedBackward;
 
@@ -5554,6 +5554,9 @@ if (
 
        // ========================================================
 // PATCH 1 — SAVE QUERY PAGINATION STATUS
+
+// ========================================================
+// PATCH 1 — SAVE QUERY PAGINATION STATUS
 // ========================================================
 
 if (search.status === 200) {
@@ -5575,7 +5578,17 @@ if (search.status === 200) {
 
         exhaustedQueries.add(query);
     }
+
+} else if (cityQueries.includes(query)) {
+
+    // Failed city query must remain pending.
+    // Retry it in the next pagination request.
+
+    nextUntilMap[query] = null;
+
+    exhaustedQueries.delete(query);
 }
+
 
 
         // ====================================================
