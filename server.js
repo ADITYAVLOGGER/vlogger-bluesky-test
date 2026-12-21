@@ -1008,7 +1008,7 @@ async function loadSavedCreators(provider, countryCode, maxCreators = 12) {
 
         // Maximum 600 registry records per provider.
         // Keeps Firestore reads bounded.
-        const MAX_SCAN = 600;
+        const MAX_SCAN = 900;
 
         const baseQuery = admin.firestore()
             .collection(CREATOR_REGISTRY_COLLECTION)
@@ -1139,7 +1139,7 @@ if (aSeen !== bSeen) {
 
         const result = creators.slice(
             0,
-            Math.max(1, Math.min(maxCreators, 20))
+            Math.max(1, Math.min(maxCreators, 30))
         );
 
         console.log(
@@ -1171,7 +1171,7 @@ async function fetchSavedBlueskyCreatorPosts(countryCode) {
     await loadSavedCreators(
         "bluesky",
         countryCode,
-        20
+        30
     );
 
     const batches = await Promise.all(
@@ -1194,12 +1194,36 @@ async function fetchSavedBlueskyCreatorPosts(countryCode) {
 
                 const data = await response.json();
 
-                return (Array.isArray(data?.feed) ? data.feed : [])
-                    .map(item => item?.post)
-                    .filter(post =>
-                        post?.uri &&
-                        post?.author?.did === did
-                    );
+                const savedCountry =
+    cleanText(countryCode).toUpperCase();
+
+const savedCreatorConfidence = Math.max(
+    safeNumber(
+        creator.creatorCountryConfidenceByCode?.[savedCountry]
+    ),
+    creator.creatorCountries?.includes(savedCountry)
+        ? 70
+        : 0
+);
+
+const verifiedSavedCountry =
+    creator.creatorCountries?.includes(savedCountry) &&
+    savedCreatorConfidence >= 70
+        ? savedCountry
+        : "UNKNOWN";
+
+return (Array.isArray(data?.feed) ? data.feed : [])
+    .map(item => item?.post)
+    .filter(post =>
+        post?.uri &&
+        post?.author?.did === did
+    )
+    .map(post => ({
+        ...post,
+        _vloggerSavedCreatorCountry: verifiedSavedCountry,
+        _vloggerSavedCreatorCountryConfidence:
+            savedCreatorConfidence
+    }));
 
             } catch (error) {
                 console.log(
@@ -1235,7 +1259,7 @@ async function fetchSavedMastodonCreatorStatuses(countryCode) {
     await loadSavedCreators(
         "mastodon",
         countryCode,
-        20
+        30
     );
 
     const batches = await Promise.all(
@@ -1270,13 +1294,37 @@ async function fetchSavedMastodonCreatorStatuses(countryCode) {
 
                 if (!response.ok) return [];
 
-                const data = await response.json();
+               
+const data = await response.json();
 
-                return (Array.isArray(data) ? data : [])
-                    .map(status => ({
-                        ...status,
-                        _instanceHost: host
-                    }));
+const savedCountry =
+    cleanText(countryCode).toUpperCase();
+
+const savedCreatorConfidence = Math.max(
+    safeNumber(
+        creator.creatorCountryConfidenceByCode?.[savedCountry]
+    ),
+    creator.creatorCountries?.includes(savedCountry)
+        ? 70
+        : 0
+);
+
+const verifiedSavedCountry =
+    Array.isArray(creator.creatorCountries) &&
+    creator.creatorCountries.includes(savedCountry) &&
+    savedCreatorConfidence >= 70
+        ? savedCountry
+        : "UNKNOWN";
+
+return (Array.isArray(data) ? data : [])
+    .map(status => ({
+        ...status,
+        _instanceHost: host,
+        _vloggerSavedCreatorCountry: verifiedSavedCountry,
+        _vloggerSavedCreatorCountryConfidence:
+            savedCreatorConfidence
+    }));
+
 
             } catch (error) {
                 console.log(
@@ -5059,6 +5107,21 @@ function convertPost(
     const engagementScore =
         calculateEngagement(post);
 
+const savedCreatorCountry =
+    cleanText(
+        post?._vloggerSavedCreatorCountry
+    ).toUpperCase();
+
+const savedCreatorConfidence =
+    safeNumber(
+        post?._vloggerSavedCreatorCountryConfidence
+    );
+
+const hasVerifiedSavedCreatorCountry =
+    savedCreatorCountry ===
+        cleanText(countryCode).toUpperCase() &&
+    savedCreatorConfidence >= 70;
+    
     const languages =
         Array.isArray(
             post?.record?.langs
@@ -5122,6 +5185,15 @@ function convertPost(
                 author?.avatar
             ) ||
             null,
+        creatorCountry:
+    hasVerifiedSavedCreatorCountry
+        ? savedCreatorCountry
+        : "UNKNOWN",
+
+creatorCountryConfidence:
+    hasVerifiedSavedCreatorCountry
+        ? savedCreatorConfidence
+        : 0,
 
         // ----------------------------------------------------
         // ORIGINAL SOURCE
@@ -5872,15 +5944,27 @@ if (isCountryRequest) {
                     .filter(Boolean)
             )
         ]
-        .slice(0, 40);
+        .slice(0, 60);
 
     let profilesFetched = 0;
     let profilesWithBio = 0;
     let profilesWithCountrySignal = 0;
 
-    const profileResults =
+
+const profileResults = [];
+
+for (
+    let i = 0;
+    i < creatorIds.length;
+    i += 10
+) {
+
+    const batch =
+        creatorIds.slice(i, i + 10);
+
+    const batchResults =
         await Promise.all(
-            creatorIds.map(async did => {
+            batch.map(async did => {
 
                 const profile =
                     await fetchBlueskyCreatorProfile(did);
@@ -5894,14 +5978,14 @@ if (isCountryRequest) {
                 }
 
                 const profileCountryScore =
-    calculateCreatorProfileCountryScore(
-        profile,
-        countryCode
-    );
+                    calculateCreatorProfileCountryScore(
+                        profile,
+                        countryCode
+                    );
 
                 if (profileCountryScore >= 35) {
-    profilesWithCountrySignal++;
-}
+                    profilesWithCountrySignal++;
+                }
 
                 return {
                     did,
@@ -5910,6 +5994,14 @@ if (isCountryRequest) {
                 };
             })
         );
+
+    profileResults.push(...batchResults);
+
+    if (i + 10 < creatorIds.length) {
+        await sleep(150);
+    }
+}
+
 
     const profileMap = new Map();
 
@@ -5932,12 +6024,29 @@ if (isCountryRequest) {
         const result =
             profileMap.get(did);
 
-        // Keep creator location unknown
-        // unless reliable profile evidence exists.
-        item.creatorCountry = "UNKNOWN";
-        item.creatorCountryConfidence = 0;
+        // Preserve previously verified saved creator country.
+const savedCreatorCountry =
+    cleanText(item?.creatorCountry).toUpperCase();
 
-        if (!result) continue;
+const savedCreatorConfidence =
+    safeNumber(item?.creatorCountryConfidence);
+
+const hasVerifiedSavedCreatorCountry =
+    savedCreatorCountry ===
+        cleanText(countryCode).toUpperCase() &&
+    savedCreatorConfidence >= 70;
+
+item.creatorCountry =
+    hasVerifiedSavedCreatorCountry
+        ? savedCreatorCountry
+        : "UNKNOWN";
+
+item.creatorCountryConfidence =
+    hasVerifiedSavedCreatorCountry
+        ? savedCreatorConfidence
+        : 0;
+
+if (!result) continue;
 
         item.creatorProfileDescription =
             result.profile.description;
@@ -5946,16 +6055,20 @@ if (isCountryRequest) {
             result.profileCountryScore;
 
         const creatorScore =
-            safeNumber(result.profileCountryScore);
+    safeNumber(result.profileCountryScore);
 
-        item.creatorCountryConfidence =
-            creatorScore;
+// Strong profile evidence can upgrade saved evidence.
+if (creatorScore >= 70) {
 
-        // Only strong location evidence can
-        // assign the requested country.
-        if (creatorScore >= 70) {
-            item.creatorCountry = countryCode;
-        }
+    item.creatorCountryConfidence =
+        Math.max(
+            savedCreatorConfidence,
+            creatorScore
+        );
+
+    item.creatorCountry =
+        cleanText(countryCode).toUpperCase();
+}
 
         // IMPORTANT:
         // Do not merge creator country evidence
@@ -6031,34 +6144,39 @@ if (isCountryRequest) {
 // COUNTRY TIERS — POST + VERIFIED CREATOR SIGNAL
 // ========================================================
 
+
 const hasVerifiedCreatorCountry = item =>
+    cleanText(
+        item?.creatorCountry
+    ).toUpperCase() ===
+        cleanText(country).toUpperCase() &&
     safeNumber(
         item?.creatorCountryConfidence
     ) >= 70;
 
 
 const strongCountry =
-    ranked.filter(
+    candidates.filter(
         item =>
             hasVerifiedCreatorCountry(item) ||
-            item.countryScore >= 60
+            item.countryConfidence >= 60
     );
 
 
 const possibleCountry =
-    ranked.filter(
+    candidates.filter(
         item =>
             !hasVerifiedCreatorCountry(item) &&
-            item.countryScore >= 20 &&
-            item.countryScore < 60
+            item.countryConfidence >= 35 &&
+            item.countryConfidence < 60
     );
 
 
 const weakCountry =
-    ranked.filter(
+    candidates.filter(
         item =>
             !hasVerifiedCreatorCountry(item) &&
-            item.countryScore < 20
+            item.countryConfidence < 35
     );
 
 
@@ -9368,14 +9486,40 @@ if (
 // PATCH 1 — CREATOR + POST COUNTRY DETECTION
 // =================================================
 
+
 // 1. Creator profile country confidence
-const creatorCountryConfidence =
+const profileCreatorCountryConfidence =
     getMastodonCreatorCountryConfidence(
         country,
         status?.account
     );
 
-// 2. Actual vlog post country confidence
+// 2. Previously verified saved creator country
+const savedCreatorCountry =
+    cleanText(
+        status?._vloggerSavedCreatorCountry
+    ).toUpperCase();
+
+const savedCreatorCountryConfidence =
+    safeNumber(
+        status?._vloggerSavedCreatorCountryConfidence
+    );
+
+const hasVerifiedSavedCreatorCountry =
+    savedCreatorCountry ===
+        cleanText(country).toUpperCase() &&
+    savedCreatorCountryConfidence >= 70;
+
+// 3. Keep strongest verified creator evidence
+const creatorCountryConfidence =
+    Math.max(
+        profileCreatorCountryConfidence,
+        hasVerifiedSavedCreatorCountry
+            ? savedCreatorCountryConfidence
+            : 0
+    );
+
+// 4. Actual vlog post country confidence
 const postCountryConfidence =
     calculateMastodonCountryScore(
         country,
@@ -9384,7 +9528,7 @@ const postCountryConfidence =
         tags
     );
 
-// 3. Keep the strongest available signal
+// 5. Keep strongest available signal
 const countryConfidence =
     Math.min(
         100,
@@ -9393,6 +9537,7 @@ const countryConfidence =
             postCountryConfidence
         )
     );
+
             // =================================================
             // ENGAGEMENT
             // =================================================
@@ -10062,7 +10207,7 @@ const cityBatch =
         ? getCountryCityBatch(
             country,
             discoveryCursor.cityOffset,
-            4
+            6
         )
         : {
             cities: [],
@@ -10758,45 +10903,53 @@ const seenVideoIds = new Set();
 
 const MAX_VIDEOS_PER_CREATOR = 2;
 
-for (const item of combinedCandidates) {
+// PASS 1: First video from as many unique creators as possible.
+// PASS 2: Only then allow a second video from existing creators.
+
+for (const passLimit of [1, MAX_VIDEOS_PER_CREATOR]) {
+
+    for (const item of combinedCandidates) {
+
+        if (videos.length >= WARM_SOCIAL_CACHE_LIMIT) {
+            break;
+        }
+
+        const creatorKey =
+            getCreatorKey(item) ||
+            cleanText(item.uniqueId);
+
+        const videoId =
+            cleanText(item.uniqueId) ||
+            cleanText(item.videoUrl);
+
+        if (!creatorKey || !videoId) {
+            continue;
+        }
+
+        if (seenVideoIds.has(videoId)) {
+            continue;
+        }
+
+        const creatorCount =
+            creatorVideoCounts.get(creatorKey) || 0;
+
+        if (creatorCount >= passLimit) {
+            continue;
+        }
+
+        videos.push(item);
+
+        seenVideoIds.add(videoId);
+
+        creatorVideoCounts.set(
+            creatorKey,
+            creatorCount + 1
+        );
+    }
 
     if (videos.length >= WARM_SOCIAL_CACHE_LIMIT) {
         break;
     }
-
-    const creatorKey =
-        getCreatorKey(item) ||
-        cleanText(item.uniqueId);
-
-    const videoId =
-        cleanText(item.uniqueId) ||
-        cleanText(item.videoUrl);
-
-    if (!creatorKey || !videoId) {
-        continue;
-    }
-
-    // Avoid duplicate videos
-    if (seenVideoIds.has(videoId)) {
-        continue;
-    }
-
-    const creatorCount =
-        creatorVideoCounts.get(creatorKey) || 0;
-
-    // Maximum 2 videos from one creator
-    if (creatorCount >= MAX_VIDEOS_PER_CREATOR) {
-        continue;
-    }
-
-    videos.push(item);
-
-    seenVideoIds.add(videoId);
-
-    creatorVideoCounts.set(
-        creatorKey,
-        creatorCount + 1
-    );
 }
 
 const creatorCount =
