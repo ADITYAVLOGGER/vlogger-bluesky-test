@@ -10793,7 +10793,7 @@ function evaluateCreatorVlogProfile(creatorItems = []) {
                         item =>
                             (
                                 cleanText(item.creatorCountry).toUpperCase() === country &&
-                                safeNumber(item.creatorCountryConfidence) >= 50
+                                safeNumber(item.creatorCountryConfidence) >= 70
                             ) ||
                             safeNumber(item.countryConfidence) >= 60
                     );
@@ -10970,7 +10970,13 @@ const verifiedLocalCount =
     country === "GLOBAL"
         ? 0
         : videos.filter(item =>
-            cleanText(item.detectedCountry).toUpperCase() === country
+            (
+    (
+        cleanText(item.creatorCountry).toUpperCase() === country &&
+        safeNumber(item.creatorCountryConfidence) >= 70
+    ) ||
+    safeNumber(item.countryConfidence) >= 60
+)
         ).length;
 
 const actualLocalPercentage =
@@ -11001,7 +11007,13 @@ console.log(
         new Set(
             videos
                 .filter(item =>
-                    cleanText(item.detectedCountry).toUpperCase() === country
+                   (
+    (
+        cleanText(item.creatorCountry).toUpperCase() === country &&
+        safeNumber(item.creatorCountryConfidence) >= 70
+    ) ||
+    safeNumber(item.countryConfidence) >= 60
+)
                 )
                 .map(item =>
                     getCreatorKey(item) ||
