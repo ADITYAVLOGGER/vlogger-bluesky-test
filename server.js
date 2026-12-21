@@ -928,8 +928,9 @@ creatorInstanceHost:
         FieldValue.arrayUnion(country);
 
     updates.creatorCountryConfidenceByCode = {
-        [country]: creator.creatorCountryConfidence
-    };
+    ...(snapshot.get("creatorCountryConfidenceByCode") || {}),
+    [country]: creator.creatorCountryConfidence
+};
 }
 
                 if (creator.language) {
@@ -941,8 +942,9 @@ creatorInstanceHost:
                     creator.countryConfidence >= 35
                 ) {
                     updates.countryConfidenceByCode = {
-                        [country]: creator.countryConfidence
-                    };
+    ...(snapshot.get("countryConfidenceByCode") || {}),
+    [country]: creator.countryConfidence
+};
                 }
 
                 if (
@@ -2388,12 +2390,12 @@ function containsBlockedContent(text) {
         // TUTORIALS / COURSES
         // ----------------------------------------------------
 
-        "tutorial",
-        "how to ",
-        "course ",
-        "lesson ",
-        "lecture ",
-
+        "tutorial video",
+"step by step tutorial",
+"how-to guide",
+"online course",
+"course lesson",
+"full lecture",
         // ----------------------------------------------------
         // REVIEWS
         // ----------------------------------------------------
@@ -6954,13 +6956,14 @@ function containsMastodonHardBlock(text = "") {
         // TUTORIAL / EDUCATIONAL INSTRUCTION
         // ====================================================
 
-        "how to",
-        "tutorial",
-        "step by step",
-        "course lesson",
-        "online course",
-        "coding tutorial",
-        "programming tutorial",
+       "tutorial video",
+"step by step tutorial",
+"how to guide",
+"online course",
+"course lesson",
+"coding tutorial",
+"programming tutorial",
+"full lecture",
 
         // ====================================================
         // REVIEWS / UNBOXING
@@ -10291,6 +10294,177 @@ const results =
                     ? results[1].value
                     : null;
 
+            
+// ========================================================
+// PATCH 1 — BOUNDED SECOND DISCOVERY PAGE
+// Fetch one extra page only when creator diversity is low.
+// ========================================================
+
+const countUniqueDiscoveredCreators = () => {
+
+    const creatorKeys = new Set();
+
+    for (const result of [blueskyResult, mastodonResult]) {
+
+        const items = Array.isArray(result?.videos)
+            ? result.videos
+            : [];
+
+        for (const item of items) {
+
+            const provider = cleanText(
+                item?.provider
+            ).toLowerCase();
+
+            const creator = cleanText(
+                item?.creatorId ||
+                item?.authorDid ||
+                item?.creatorHandle ||
+                item?.creatorName ||
+                item?.username
+            ).toLowerCase();
+
+            if (provider && creator) {
+                creatorKeys.add(`${provider}:${creator}`);
+            }
+        }
+    }
+
+    return creatorKeys.size;
+};
+
+const creatorsBeforeExtraPage =
+    countUniqueDiscoveredCreators();
+
+console.log(
+    `🎯 EXTRA DISCOVERY CHECK` +
+    ` | country=${country}` +
+    ` | creators=${creatorsBeforeExtraPage}` +
+    ` | target=25`
+);
+
+if (creatorsBeforeExtraPage < 25) {
+
+    const extraTasks = [];
+
+    if (
+        results[0].status === "fulfilled" &&
+        blueskyResult?.hasMore &&
+        blueskyResult?.nextCursor
+    ) {
+        extraTasks.push({
+            provider: "bluesky",
+            index: 0,
+            promise: fetchBlueskyVlogs(
+                country,
+                30,
+                blueskyResult.nextCursor,
+                cityBatch
+            )
+        });
+    }
+
+    if (
+        results[1].status === "fulfilled" &&
+        mastodonResult?.hasMore &&
+        mastodonResult?.nextCursor
+    ) {
+        extraTasks.push({
+            provider: "mastodon",
+            index: 1,
+            promise: fetchMastodonVlogs(
+                country,
+                30,
+                mastodonResult.nextCursor
+            )
+        });
+    }
+
+    if (extraTasks.length > 0) {
+
+        const extraResults = await Promise.allSettled(
+            extraTasks.map(task => task.promise)
+        );
+
+        for (let i = 0; i < extraTasks.length; i++) {
+
+            const task = extraTasks[i];
+            const extra = extraResults[i];
+
+            if (extra.status !== "fulfilled") {
+
+                console.log(
+                    `⚠️ EXTRA PAGE FAILED` +
+                    ` | provider=${task.provider}` +
+                    ` | error=${extra.reason?.message || extra.reason || "unknown"}`
+                );
+
+                continue;
+            }
+
+            const targetResult = results[task.index].value;
+
+            const existingVideos = Array.isArray(targetResult.videos)
+                ? targetResult.videos
+                : [];
+
+            const extraVideos = Array.isArray(extra.value?.videos)
+                ? extra.value.videos
+                : [];
+
+            const mergedVideos = new Map();
+
+            for (const item of [...existingVideos, ...extraVideos]) {
+
+                const key = cleanText(
+                    item?.uniqueId ||
+                    item?.id ||
+                    item?.videoUrl
+                );
+
+                if (key && !mergedVideos.has(key)) {
+                    mergedVideos.set(key, item);
+                }
+            }
+
+            targetResult.videos = Array.from(
+                mergedVideos.values()
+            );
+
+            // Keep the newest pagination state.
+            targetResult.hasMore = Boolean(
+                extra.value?.hasMore
+            );
+
+            targetResult.nextCursor =
+                extra.value?.nextCursor || null;
+
+            if (task.provider === "bluesky") {
+
+                targetResult.nextCityOffset =
+                    extra.value?.nextCityOffset ??
+                    targetResult.nextCityOffset;
+            }
+
+            console.log(
+                `✅ EXTRA PAGE MERGED` +
+                ` | provider=${task.provider}` +
+                ` | added=${extraVideos.length}` +
+                ` | total=${targetResult.videos.length}` +
+                ` | hasMore=${targetResult.hasMore}`
+            );
+        }
+
+        console.log(
+            `🎯 EXTRA DISCOVERY RESULT` +
+            ` | country=${country}` +
+            ` | creatorsBefore=${creatorsBeforeExtraPage}` +
+            ` | creatorsAfter=${countUniqueDiscoveredCreators()}`
+        );
+    }
+}
+
+            
             // --------------------------------------------------------
 // SAVE NEXT DISCOVERY PAGE FOR THE NEXT WARM REFRESH
 // --------------------------------------------------------
@@ -10952,8 +11126,14 @@ for (const passLimit of [1, MAX_VIDEOS_PER_CREATOR]) {
     }
 }
 
+
 const creatorCount =
-    creatorVideoCounts.size;
+    new Set(
+        videos
+            .map(item => getCreatorKey(item))
+            .filter(Boolean)
+    ).size;
+
 
             const CREATOR_TARGET = 25;
 
