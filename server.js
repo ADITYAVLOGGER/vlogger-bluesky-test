@@ -10318,6 +10318,14 @@ const results =
 // Fetch one extra page only when creator diversity is low.
 // ========================================================
 
+// ========================================================
+// PATCH C — CONTROLLED MULTI-PAGE DISCOVERY
+// Maximum 2 extra pages per provider in each warm cycle.
+// ========================================================
+
+const DISCOVERY_CREATOR_TARGET = 25;
+const DISCOVERY_MAX_EXTRA_PAGES = 2;
+
 const countUniqueDiscoveredCreators = () => {
 
     const creatorKeys = new Set();
@@ -10351,17 +10359,69 @@ const countUniqueDiscoveredCreators = () => {
     return creatorKeys.size;
 };
 
-const creatorsBeforeExtraPage =
-    countUniqueDiscoveredCreators();
+const mergeDiscoveryPage = (target, incoming) => {
 
-console.log(
-    `🎯 EXTRA DISCOVERY CHECK` +
-    ` | country=${country}` +
-    ` | creators=${creatorsBeforeExtraPage}` +
-    ` | target=25`
-);
+    const existingVideos = Array.isArray(target?.videos)
+        ? target.videos
+        : [];
 
-if (creatorsBeforeExtraPage < 25) {
+    const incomingVideos = Array.isArray(incoming?.videos)
+        ? incoming.videos
+        : [];
+
+    const mergedVideos = new Map();
+
+    for (const item of [...existingVideos, ...incomingVideos]) {
+
+        const key = cleanText(
+            item?.uniqueId ||
+            item?.id ||
+            item?.videoUrl
+        );
+
+        if (key && !mergedVideos.has(key)) {
+            mergedVideos.set(key, item);
+        }
+    }
+
+    const added = Math.max(
+        0,
+        mergedVideos.size - existingVideos.length
+    );
+
+    target.videos = Array.from(
+        mergedVideos.values()
+    );
+
+    target.hasMore = Boolean(
+        incoming?.hasMore &&
+        incoming?.nextCursor
+    );
+
+    target.nextCursor = target.hasMore
+        ? incoming.nextCursor
+        : null;
+
+    if (incoming?.nextCityOffset !== undefined) {
+        target.nextCityOffset =
+            incoming.nextCityOffset;
+    }
+
+    return added;
+};
+
+for (
+    let page = 1;
+    page <= DISCOVERY_MAX_EXTRA_PAGES;
+    page++
+) {
+
+    const creatorsBefore =
+        countUniqueDiscoveredCreators();
+
+    if (creatorsBefore >= DISCOVERY_CREATOR_TARGET) {
+        break;
+    }
 
     const extraTasks = [];
 
@@ -10373,6 +10433,7 @@ if (creatorsBeforeExtraPage < 25) {
         extraTasks.push({
             provider: "bluesky",
             index: 0,
+            cursor: blueskyResult.nextCursor,
             promise: fetchBlueskyVlogs(
                 country,
                 30,
@@ -10390,6 +10451,7 @@ if (creatorsBeforeExtraPage < 25) {
         extraTasks.push({
             provider: "mastodon",
             index: 1,
+            cursor: mastodonResult.nextCursor,
             promise: fetchMastodonVlogs(
                 country,
                 30,
@@ -10398,87 +10460,75 @@ if (creatorsBeforeExtraPage < 25) {
         });
     }
 
-    if (extraTasks.length > 0) {
+    if (extraTasks.length === 0) {
+        break;
+    }
 
-        const extraResults = await Promise.allSettled(
-            extraTasks.map(task => task.promise)
-        );
+    console.log(
+        `🔎 MULTI PAGE DISCOVERY START` +
+        ` | country=${country}` +
+        ` | page=${page}` +
+        ` | creators=${creatorsBefore}` +
+        ` | providers=${extraTasks.length}`
+    );
 
-        for (let i = 0; i < extraTasks.length; i++) {
+    const extraResults = await Promise.allSettled(
+        extraTasks.map(task => task.promise)
+    );
 
-            const task = extraTasks[i];
-            const extra = extraResults[i];
+    let totalAdded = 0;
 
-            if (extra.status !== "fulfilled") {
+    for (let i = 0; i < extraTasks.length; i++) {
 
-                console.log(
-                    `⚠️ EXTRA PAGE FAILED` +
-                    ` | provider=${task.provider}` +
-                    ` | error=${extra.reason?.message || extra.reason || "unknown"}`
-                );
+        const task = extraTasks[i];
+        const extra = extraResults[i];
 
-                continue;
-            }
-
-            const targetResult = results[task.index].value;
-
-            const existingVideos = Array.isArray(targetResult.videos)
-                ? targetResult.videos
-                : [];
-
-            const extraVideos = Array.isArray(extra.value?.videos)
-                ? extra.value.videos
-                : [];
-
-            const mergedVideos = new Map();
-
-            for (const item of [...existingVideos, ...extraVideos]) {
-
-                const key = cleanText(
-                    item?.uniqueId ||
-                    item?.id ||
-                    item?.videoUrl
-                );
-
-                if (key && !mergedVideos.has(key)) {
-                    mergedVideos.set(key, item);
-                }
-            }
-
-            targetResult.videos = Array.from(
-                mergedVideos.values()
-            );
-
-            // Keep the newest pagination state.
-            targetResult.hasMore = Boolean(
-                extra.value?.hasMore
-            );
-
-            targetResult.nextCursor =
-                extra.value?.nextCursor || null;
-
-            if (task.provider === "bluesky") {
-
-                targetResult.nextCityOffset =
-                    extra.value?.nextCityOffset ??
-                    targetResult.nextCityOffset;
-            }
+        if (extra.status !== "fulfilled") {
 
             console.log(
-                `✅ EXTRA PAGE MERGED` +
+                `⚠️ MULTI PAGE FAILED` +
                 ` | provider=${task.provider}` +
-                ` | added=${extraVideos.length}` +
-                ` | total=${targetResult.videos.length}` +
-                ` | hasMore=${targetResult.hasMore}`
+                ` | page=${page}` +
+                ` | error=${extra.reason?.message || "unknown"}`
             );
+
+            continue;
         }
 
-        console.log(
-            `🎯 EXTRA DISCOVERY RESULT` +
-            ` | country=${country}` +
-            ` | creatorsBefore=${creatorsBeforeExtraPage}` +
-            ` | creatorsAfter=${countUniqueDiscoveredCreators()}`
+        const targetResult =
+            results[task.index].value;
+
+        const added = mergeDiscoveryPage(
+            targetResult,
+            extra.value
         );
+
+        totalAdded += added;
+
+        console.log(
+            `✅ MULTI PAGE MERGED` +
+            ` | provider=${task.provider}` +
+            ` | page=${page}` +
+            ` | added=${added}` +
+            ` | total=${targetResult.videos.length}` +
+            ` | hasMore=${targetResult.hasMore}`
+        );
+    }
+
+    const creatorsAfter =
+        countUniqueDiscoveredCreators();
+
+    console.log(
+        `📊 MULTI PAGE RESULT` +
+        ` | country=${country}` +
+        ` | page=${page}` +
+        ` | creatorsBefore=${creatorsBefore}` +
+        ` | creatorsAfter=${creatorsAfter}` +
+        ` | videosAdded=${totalAdded}`
+    );
+
+    if (creatorsAfter >= DISCOVERY_CREATOR_TARGET) {
+        break;
     }
 }
 
