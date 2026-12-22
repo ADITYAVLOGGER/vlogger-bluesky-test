@@ -714,6 +714,37 @@ function cleanText(value) {
 const CREATOR_REGISTRY_COLLECTION =
     "vlogger_creator_registry";
 
+function getCreatorRegistryIdentity(provider, item) {
+    const normalizedProvider =
+        cleanText(provider || item?.provider).toLowerCase();
+
+    if (!normalizedProvider) return "";
+
+    // Mastodon IDs are instance-specific.
+    // Use host + account ID to avoid cross-instance collisions.
+    if (normalizedProvider === "mastodon") {
+        const accountId =
+            cleanText(item?.creatorAccountId);
+
+        const host =
+            cleanText(item?.creatorInstanceHost)
+                .toLowerCase()
+                .replace(/^https?:\/\//, "")
+                .replace(/\/.*$/, "");
+
+        if (accountId && host) {
+            return `mastodon:${host}:${accountId}`;
+        }
+    }
+
+    const creatorId =
+        cleanText(item?.creatorId || item?.authorDid);
+
+    return creatorId
+        ? `${normalizedProvider}:${creatorId}`
+        : "";
+}
+
 async function recordDiscoveredCreators(
     provider,
     countryCode,
@@ -752,7 +783,12 @@ async function recordDiscoveredCreators(
             if (!creatorId) continue;
 
             const identity =
-                `${normalizedProvider}:${creatorId}`;
+    getCreatorRegistryIdentity(
+        normalizedProvider,
+        item
+    );
+
+if (!identity) continue;
 
             const existing =
                 creatorMap.get(identity);
@@ -838,9 +874,12 @@ creatorInstanceHost:
         const refs = creators.map(creator => {
 
             const documentId =
-                Buffer.from(
-                    `${normalizedProvider}:${creator.creatorId}`
-                ).toString("base64url");
+    Buffer.from(
+        getCreatorRegistryIdentity(
+            normalizedProvider,
+            creator
+        )
+    ).toString("base64url");
 
             return db
                 .collection(CREATOR_REGISTRY_COLLECTION)
@@ -10333,45 +10372,60 @@ const results =
 
 // ========================================================
 // PATCH C — CONTROLLED MULTI-PAGE DISCOVERY
-// Maximum 2 extra pages per provider in each warm cycle.
-// ========================================================
+// Maximum 5 extra pages per provider in each warm cycle.
+// Stop early when 25 unique creators are discovered.
 
 const DISCOVERY_CREATOR_TARGET = 25;
 const DISCOVERY_MAX_EXTRA_PAGES = 4;
+
+const DISCOVERY_CREATOR_TARGET = 25;
+const DISCOVERY_MAX_EXTRA_PAGES = 5;
 
 const countUniqueDiscoveredCreators = () => {
 
     const creatorKeys = new Set();
 
-    for (const result of [blueskyResult, mastodonResult]) {
+    const providerResults = [
+        {
+            provider: "bluesky",
+            result: blueskyResult
+        },
+        {
+            provider: "mastodon",
+            result: mastodonResult
+        }
+    ];
 
-        const items = Array.isArray(result?.videos)
-            ? result.videos
-            : [];
+    for (const entry of providerResults) {
+
+        const result = entry.result;
+
+        const items = [
+            ...(Array.isArray(result?.videos)
+                ? result.videos
+                : []),
+
+            ...(Array.isArray(result?.creatorSeeds)
+                ? result.creatorSeeds
+                : [])
+        ];
 
         for (const item of items) {
 
-            const provider = cleanText(
-                item?.provider
-            ).toLowerCase();
+            const identity =
+                getCreatorRegistryIdentity(
+                    entry.provider,
+                    item
+                );
 
-            const creator = cleanText(
-                item?.creatorId ||
-                item?.authorDid ||
-                item?.creatorHandle ||
-                item?.creatorName ||
-                item?.username
-            ).toLowerCase();
-
-            if (provider && creator) {
-                creatorKeys.add(`${provider}:${creator}`);
+            if (identity) {
+                creatorKeys.add(identity);
             }
         }
     }
 
     return creatorKeys.size;
 };
-
 
 const mergeDiscoveryPage = (
     target,
@@ -10427,7 +10481,7 @@ const mergeDiscoveryPage = (
         mergedVideos.values()
     );
 
-    const mergedCreatorSeeds = new Map();
+const mergedCreatorSeeds = new Map();
 
 for (const item of [
     ...(Array.isArray(target.creatorSeeds)
@@ -10438,19 +10492,22 @@ for (const item of [
         ? incoming.creatorSeeds
         : [])
 ]) {
-    const provider = cleanText(item?.provider).toLowerCase();
 
-    const creatorId = cleanText(
-        item?.creatorId || item?.authorDid
-    );
+    const provider =
+        cleanText(item?.provider).toLowerCase();
+
+    const identity =
+        getCreatorRegistryIdentity(
+            provider,
+            item
+        );
 
     if (
-        provider &&
-        creatorId &&
-        !mergedCreatorSeeds.has(`${provider}:${creatorId}`)
+        identity &&
+        !mergedCreatorSeeds.has(identity)
     ) {
         mergedCreatorSeeds.set(
-            `${provider}:${creatorId}`,
+            identity,
             item
         );
     }
