@@ -2086,14 +2086,6 @@ function getRotatingCountryQueryBatch(
         )
     ];
 
-    console.log(
-    `🔎 BLUESKY QUERY COVERAGE` +
-    ` | country=${countryCode}` +
-    ` | base=${baseQueries.length}` +
-    ` | city=${cityQueries.length}` +
-    ` | total=${queries.length}`
-);
-
     if (queries.length <= batchSize) {
         return queries;
     }
@@ -5401,6 +5393,14 @@ const queries = [
     ])
 ];
 
+    console.log(
+    `🔎 BLUESKY QUERY COVERAGE` +
+    ` | country=${countryCode}` +
+    ` | base=${baseQueries.length}` +
+    ` | city=${cityQueries.length}` +
+    ` | total=${queries.length}`
+);
+    
 
 console.log(
     `🏙️ BLUESKY CITY SEARCH` +
@@ -6367,6 +6367,7 @@ baseQueries: baseQueries,
 
     videos:
         final,
+        creatorSeeds: Array.from(creatorSeeds.values()),
 
     nextCursor,
 
@@ -9904,7 +9905,7 @@ const possibleCountry =
 const weakCountry =
     candidates.filter(
         item =>
-            item.countryConfidence < 35
+            item.countryConfidence < 30
     );
 
 
@@ -10145,7 +10146,7 @@ console.log(
     return {
 
         videos,
-
+creatorSeeds,
         debug,
 
         tiers,
