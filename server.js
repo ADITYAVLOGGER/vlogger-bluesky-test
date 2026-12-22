@@ -10376,9 +10376,6 @@ const results =
 // Stop early when 25 unique creators are discovered.
 
 const DISCOVERY_CREATOR_TARGET = 25;
-const DISCOVERY_MAX_EXTRA_PAGES = 4;
-
-const DISCOVERY_CREATOR_TARGET = 25;
 const DISCOVERY_MAX_EXTRA_PAGES = 5;
 
 const countUniqueDiscoveredCreators = () => {
