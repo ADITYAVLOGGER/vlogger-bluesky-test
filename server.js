@@ -10221,18 +10221,34 @@ async function buildWarmSocialFeed(
           const discoveryCursor =
     await loadWarmDiscoveryCursors(country);
 
+
+const CITY_BATCH_SIZE = 12;
+
 const cityBatch =
     country !== "GLOBAL"
         ? getCountryCityBatch(
             country,
             discoveryCursor.cityOffset,
-            6
+            CITY_BATCH_SIZE
         )
         : {
             cities: [],
             nextOffset: 0,
             total: 0
         };
+
+console.log(
+    `🌍 CITY ROTATION REPORT` +
+    ` | country=${country}` +
+    ` | startOffset=${discoveryCursor.cityOffset}` +
+    ` | selectedCities=${cityBatch.cities.length}` +
+    ` | totalCities=${cityBatch.total}` +
+    ` | nextOffset=${cityBatch.nextOffset}` +
+    ` | estimatedCycles=${cityBatch.total > 0
+        ? Math.ceil(cityBatch.total / CITY_BATCH_SIZE)
+        : 0}`
+);
+
 
 
 console.log(
@@ -10359,7 +10375,12 @@ const countUniqueDiscoveredCreators = () => {
     return creatorKeys.size;
 };
 
-const mergeDiscoveryPage = (target, incoming) => {
+
+const mergeDiscoveryPage = (
+    target,
+    incoming,
+    requestedCursor
+) => {
 
     const existingVideos = Array.isArray(target?.videos)
         ? target.videos
@@ -10371,7 +10392,8 @@ const mergeDiscoveryPage = (target, incoming) => {
 
     const mergedVideos = new Map();
 
-    for (const item of [...existingVideos, ...incomingVideos]) {
+    // Add existing videos first.
+    for (const item of existingVideos) {
 
         const key = cleanText(
             item?.uniqueId ||
@@ -10384,18 +10406,47 @@ const mergeDiscoveryPage = (target, incoming) => {
         }
     }
 
-    const added = Math.max(
-        0,
-        mergedVideos.size - existingVideos.length
-    );
+    const existingUniqueCount = mergedVideos.size;
+    let added = 0;
+
+    // Add only genuinely new videos.
+    for (const item of incomingVideos) {
+
+        const key = cleanText(
+            item?.uniqueId ||
+            item?.id ||
+            item?.videoUrl
+        );
+
+        if (!key || mergedVideos.has(key)) {
+            continue;
+        }
+
+        mergedVideos.set(key, item);
+        added++;
+    }
 
     target.videos = Array.from(
         mergedVideos.values()
     );
 
+    const nextCursor = incoming?.nextCursor
+        ? String(incoming.nextCursor)
+        : null;
+
+    const previousCursor = requestedCursor
+        ? String(requestedCursor)
+        : null;
+
+    // Stop pagination if the provider repeats its cursor.
+    const cursorAdvanced = Boolean(
+        nextCursor &&
+        nextCursor !== previousCursor
+    );
+
     target.hasMore = Boolean(
         incoming?.hasMore &&
-        incoming?.nextCursor
+        cursorAdvanced
     );
 
     target.nextCursor = target.hasMore
@@ -10405,6 +10456,14 @@ const mergeDiscoveryPage = (target, incoming) => {
     if (incoming?.nextCityOffset !== undefined) {
         target.nextCityOffset =
             incoming.nextCityOffset;
+    }
+
+    if (!cursorAdvanced && incoming?.hasMore) {
+        console.log(
+            `⚠️ DISCOVERY CURSOR DID NOT ADVANCE` +
+            ` | existingUnique=${existingUniqueCount}` +
+            ` | incoming=${incomingVideos.length}`
+        );
     }
 
     return added;
@@ -10499,9 +10558,10 @@ for (
             results[task.index].value;
 
         const added = mergeDiscoveryPage(
-            targetResult,
-            extra.value
-        );
+    targetResult,
+    extra.value,
+    task.cursor
+);
 
         totalAdded += added;
 
