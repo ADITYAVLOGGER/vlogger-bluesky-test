@@ -4478,6 +4478,34 @@ const CITY_DISCOVERY_QUERY_TOPICS = [
     "what i eat in a day",
     "weekend life"
 ];
+const INDIA_CITY_DISCOVERY_QUERY_TOPICS = [
+    "aaj ka vlog",
+    "meri daily life",
+    "hindi daily vlog",
+    "hindi mini vlog",
+    "aaj ka mini vlog",
+    "meri zindagi vlog",
+    "daily routine hindi",
+    "college life hindi",
+    "student life hindi",
+    "gaon ka vlog",
+    "village life india",
+    "indian family vlog",
+    "desi family vlog",
+    "ghar ka vlog",
+    "indian street food vlog",
+    "street food india",
+    "khane ka vlog",
+    "safar ka vlog",
+    "travel vlog india",
+    "shopping vlog hindi",
+    "bazaar vlog india",
+    "patna daily vlog",
+    "delhi daily vlog",
+    "mumbai daily vlog",
+    "bengaluru daily vlog",
+    "hyderabad daily vlog"
+];
 
 function getDynamicCityQueries(
     countryCode,
@@ -4487,6 +4515,14 @@ function getDynamicCityQueries(
     const cities = Array.isArray(cityBatch?.cities)
         ? cityBatch.cities
         : [];
+
+    const topicPool =
+    cleanText(countryCode).toUpperCase() === "IN"
+        ? [
+            ...CITY_DISCOVERY_QUERY_TOPICS,
+            ...INDIA_CITY_DISCOVERY_QUERY_TOPICS
+        ]
+        : CITY_DISCOVERY_QUERY_TOPICS;
 
     const safeTopicCount = Math.max(
         1,
@@ -4518,7 +4554,7 @@ function getDynamicCityQueries(
 
         const startIndex =
             (rotationWindow + geonameSeed) %
-            CITY_DISCOVERY_QUERY_TOPICS.length;
+            topicPool.length;
 
         // Direct city vlog discovery
         queries.push(
@@ -4528,9 +4564,9 @@ function getDynamicCityQueries(
         // One rotating high-intent vlog category
         for (let i = 1; i < safeTopicCount; i++) {
             const topic =
-                CITY_DISCOVERY_QUERY_TOPICS[
+                topicPool[
                     (startIndex + i) %
-                    CITY_DISCOVERY_QUERY_TOPICS.length
+                    topicPool.length
                 ];
 
             queries.push(
@@ -5272,7 +5308,8 @@ async function fetchBlueskyVlogs(
     countryCode,
     requestedLimit,
     encodedCursor = null,
-    cityBatch = null
+    cityBatch = null,
+    includeSavedCreators = false
 ) {
 
 //     const baseQueries =
@@ -5291,7 +5328,7 @@ async function fetchBlueskyVlogs(
 
 if (
     encodedCursor &&
-    Number(decodedState.queryVersion) !== 2
+    Number(decodedState.queryVersion) !== 3
 ) {
 
     console.log(
@@ -5368,28 +5405,6 @@ console.log(
     // ========================================================
     // DECODE OUR OWN PAGINATION STATE
     // ========================================================
-
-    // const decodedState =
-    //     decodeBlueskyCursor(
-    //         encodedCursor
-    //     );
-
-
-    /*
-     * NEW FORMAT:
-     *
-     * {
-     *     untils: {
-     *         "india vlog": "2026-10-20T10:20:30.000Z",
-     *         "hindi vlog": "2026-10-18T08:15:00.000Z"
-     *     },
-     *
-     *     seen: [
-     *         "at://...",
-     *         "at://..."
-     *     ]
-     * }
-     */
 
 
     const untilMap =
@@ -5583,7 +5598,7 @@ if (isNewCityQuery) {
 // ====================================================
 
 if (
-    firstPage &&
+    includeSavedCreators &&
     queries.indexOf(query) === 0
 ) {
 
@@ -6310,7 +6325,7 @@ console.log(
             cityNextOffset:
                 cityNextOffset,
 
-            queryVersion: 2,
+            queryVersion: 3,
 
 baseQueries: baseQueries,
         })
@@ -8726,7 +8741,8 @@ function getMastodonCreatorCountryConfidence(
 async function fetchMastodonVlogs(
     countryCode,
     requestedLimit,
-    encodedCursor = null
+    encodedCursor = null,
+    includeSavedCreators = false
 ) {
 
     const country =
@@ -9023,7 +9039,7 @@ const responses =
 // PATCH 1 — MERGE SAVED MASTODON CREATOR POSTS
 // ========================================================
 
-if (firstPage) {
+if (includeSavedCreators) {
 
     const savedCreatorStatuses =
         await fetchSavedMastodonCreatorStatuses(country);
@@ -10245,13 +10261,15 @@ const results =
     country,
     30,
     discoveryCursor.bluesky,
-    cityBatch
+    cityBatch,
+            true
 ),
 
         fetchMastodonVlogs(
             country,
             30,
-            discoveryCursor.mastodon
+            discoveryCursor.mastodon,
+            true
         )
     ]);
 
