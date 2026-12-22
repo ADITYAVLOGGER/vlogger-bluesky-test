@@ -12129,6 +12129,19 @@ if (
             120
         );
 
+    const requestedOffset =
+    Math.min(
+        Math.max(
+            Number(
+                requestUrl
+                    .searchParams
+                    .get("offset")
+            ) || 0,
+            0
+        ),
+        120
+    );
+
 
     console.log(
         `🔥 API WARM SOCIAL` +
@@ -12159,12 +12172,26 @@ if (
         //             0,
         //             requestedLimit
         //         );
-        const videos =
+       const safeVideos =
     (Array.isArray(cacheEntry?.videos)
         ? cacheEntry.videos
         : [])
-        .filter(isSafeSocialVideo)
-        .slice(0, requestedLimit);
+        .filter(isSafeSocialVideo);
+
+const videos =
+    safeVideos.slice(
+        requestedOffset,
+        requestedOffset + requestedLimit
+    );
+
+const hasMore =
+    requestedOffset + videos.length <
+    safeVideos.length;
+
+const nextOffset =
+    hasMore
+        ? requestedOffset + videos.length
+        : null;
 
 
         console.log(
@@ -12194,6 +12221,14 @@ if (
 
                 returned:
                     videos.length,
+                offset:
+    requestedOffset,
+
+nextOffset:
+    nextOffset,
+
+hasMore:
+    hasMore,
 
                 timeMs:
                     Date.now() -
@@ -12221,19 +12256,26 @@ if (
         )
     ) {
 
-        // const videos =
-        //     cacheEntry.videos
-        //         .slice(
-        //             0,
-        //             requestedLimit
-        //         );
-
-        const videos =
+    const safeVideos =
     (Array.isArray(cacheEntry?.videos)
         ? cacheEntry.videos
         : [])
-        .filter(isSafeSocialVideo)
-        .slice(0, requestedLimit);
+        .filter(isSafeSocialVideo);
+
+const videos =
+    safeVideos.slice(
+        requestedOffset,
+        requestedOffset + requestedLimit
+    );
+
+const hasMore =
+    requestedOffset + videos.length <
+    safeVideos.length;
+
+const nextOffset =
+    hasMore
+        ? requestedOffset + videos.length
+        : null;
 
 
         console.log(
@@ -12283,6 +12325,14 @@ if (
 
                 returned:
                     videos.length,
+                offset:
+    requestedOffset,
+
+nextOffset:
+    nextOffset,
+
+hasMore:
+    hasMore,
 
                 timeMs:
                     Date.now() -
@@ -12342,10 +12392,26 @@ if (
     // ========================================================
 
    
-    const videos =
-    (Array.isArray(builtVideos) ? builtVideos : [])
-        .filter(isSafeSocialVideo)
-        .slice(0, requestedLimit);
+   const safeVideos =
+    (Array.isArray(builtVideos)
+        ? builtVideos
+        : [])
+        .filter(isSafeSocialVideo);
+
+const videos =
+    safeVideos.slice(
+        requestedOffset,
+        requestedOffset + requestedLimit
+    );
+
+const hasMore =
+    requestedOffset + videos.length <
+    safeVideos.length;
+
+const nextOffset =
+    hasMore
+        ? requestedOffset + videos.length
+        : null;
 
 
     sendJson(
@@ -12370,6 +12436,14 @@ if (
 
             returned:
                 videos.length,
+            offset:
+    requestedOffset,
+
+nextOffset:
+    nextOffset,
+
+hasMore:
+    hasMore,
 
             timeMs:
                 Date.now() -
