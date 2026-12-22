@@ -12143,10 +12143,11 @@ if (
     );
 
 
-    console.log(
+        console.log(
         `🔥 API WARM SOCIAL` +
         ` | country=${country}` +
-        ` | limit=${requestedLimit}`
+        ` | limit=${requestedLimit}` +
+        ` | offset=${requestedOffset}`
     );
 
 
@@ -12194,10 +12195,14 @@ const nextOffset =
         : null;
 
 
-        console.log(
+                console.log(
             `⚡ WARM CACHE HIT` +
             ` | country=${country}` +
-            ` | returned=${videos.length}`
+            ` | totalSafe=${safeVideos.length}` +
+            ` | offset=${requestedOffset}` +
+            ` | returned=${videos.length}` +
+            ` | nextOffset=${nextOffset}` +
+            ` | hasMore=${hasMore}`
         );
 
 
@@ -12278,10 +12283,14 @@ const nextOffset =
         : null;
 
 
-        console.log(
+    console.log(
             `♻️ WARM STALE HIT` +
             ` | country=${country}` +
+            ` | totalSafe=${safeVideos.length}` +
+            ` | offset=${requestedOffset}` +
             ` | returned=${videos.length}` +
+            ` | nextOffset=${nextOffset}` +
+            ` | hasMore=${hasMore}` +
             ` | backgroundRefresh=true`
         );
 
@@ -12413,7 +12422,16 @@ const nextOffset =
         ? requestedOffset + videos.length
         : null;
 
-
+    console.log(
+        `🧊 WARM LIVE BUILD RESULT` +
+        ` | country=${country}` +
+        ` | totalSafe=${safeVideos.length}` +
+        ` | offset=${requestedOffset}` +
+        ` | returned=${videos.length}` +
+        ` | nextOffset=${nextOffset}` +
+        ` | hasMore=${hasMore}`
+    );
+    
     sendJson(
         res,
         200,
