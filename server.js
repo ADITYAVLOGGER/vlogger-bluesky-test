@@ -825,8 +825,8 @@ creatorInstanceHost:
         }
 
         const creators =
-            Array.from(creatorMap.values())
-                .slice(0, MAX_OUTPUT_LIMIT);
+    Array.from(creatorMap.values())
+        .slice(0, 30);
 
         if (creators.length === 0) return;
 
@@ -4500,11 +4500,11 @@ const INDIA_CITY_DISCOVERY_QUERY_TOPICS = [
     "travel vlog india",
     "shopping vlog hindi",
     "bazaar vlog india",
-    "patna daily vlog",
-    "delhi daily vlog",
-    "mumbai daily vlog",
-    "bengaluru daily vlog",
-    "hyderabad daily vlog"
+    "festival vlog hindi",
+"train journey vlog",
+"hostel life hindi",
+"office life hindi",
+"local bazaar vlog"
 ];
 
 function getDynamicCityQueries(
@@ -10260,15 +10260,7 @@ console.log(
 );
             
 
-// Select 4 cities for this discovery cycle.
 
-console.log(
-    `🌍 CITY DISCOVERY BATCH` +
-    ` | country=${country}` +
-    ` | offset=${discoveryCursor.cityOffset}` +
-    ` | totalCities=${cityBatch.total}` +
-    ` | selected=${cityBatch.cities.map(city => city.name).join(",")}`
-);
 
 const results =
     await Promise.allSettled([
@@ -12131,7 +12123,7 @@ if (
                     requestUrl
                         .searchParams
                         .get("limit")
-                ) || 20,
+                ) || 40,
                 1
             ),
             120
