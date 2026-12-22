@@ -2086,6 +2086,14 @@ function getRotatingCountryQueryBatch(
         )
     ];
 
+    console.log(
+    `🔎 BLUESKY QUERY COVERAGE` +
+    ` | country=${countryCode}` +
+    ` | base=${baseQueries.length}` +
+    ` | city=${cityQueries.length}` +
+    ` | total=${queries.length}`
+);
+
     if (queries.length <= batchSize) {
         return queries;
     }
@@ -4525,9 +4533,9 @@ function getDynamicCityQueries(
         : CITY_DISCOVERY_QUERY_TOPICS;
 
     const safeTopicCount = Math.max(
-        1,
-        Math.min(2, Math.floor(Number(topicsPerCity) || 2))
-    );
+    1,
+    Math.min(3, Math.floor(Number(topicsPerCity) || 3))
+);
 
     const rotationWindow = Math.floor(
         Date.now() / (6 * 60 * 60 * 1000)
@@ -5328,7 +5336,7 @@ async function fetchBlueskyVlogs(
 
 if (
     encodedCursor &&
-    Number(decodedState.queryVersion) !== 3
+    Number(decodedState.queryVersion) !== 4
 ) {
 
     console.log(
@@ -5361,10 +5369,10 @@ const cityQueries =
         ? decodedState.cityQueries
 
         : getDynamicCityQueries(
-            countryCode,
-            cityBatch,
-            2
-        );
+    countryCode,
+    cityBatch,
+    3
+);
 
 
 const cityNextOffset =
@@ -5878,7 +5886,7 @@ creatorSeeds.set(
 // ------------------------------------------------
 
 if (
-    vlogScore < 20
+    vlogScore < 16
 ) {
 
     debug.vlogRejected++;
@@ -6184,7 +6192,7 @@ const possibleCountry =
     candidates.filter(
         item =>
             !hasVerifiedCreatorCountry(item) &&
-            item.countryConfidence >= 35 &&
+            item.countryConfidence >= 30 &&
             item.countryConfidence < 60
     );
 
@@ -6193,7 +6201,7 @@ const weakCountry =
     candidates.filter(
         item =>
             !hasVerifiedCreatorCountry(item) &&
-            item.countryConfidence < 35
+            item.countryConfidence < 30
     );
 
 
@@ -6325,7 +6333,7 @@ console.log(
             cityNextOffset:
                 cityNextOffset,
 
-            queryVersion: 3,
+            queryVersion: 4,
 
 baseQueries: baseQueries,
         })
@@ -7851,7 +7859,7 @@ if (
 
     return [
         ...new Set(globalTags)
-    ].slice(0, 8);
+    ].slice(0, 12);
 }
 
     
@@ -7880,7 +7888,7 @@ if (
     ];
 
     const windowSize = Math.min(
-        12,
+        16,
         uniqueTags.length
     );
 
@@ -9463,29 +9471,6 @@ if (
                 );
 
 
-            if (
-                vlogScore < 24
-            ) {
-
-                lowVlogScore++;
-
-
-                console.log(
-                    `📉 MASTODON LOW VLOG` +
-                    ` | id=${status?.id || "unknown"}` +
-                    ` | score=${vlogScore}` +
-                    ` | creator=${cleanText(status?.account?.display_name)}` +
-                    ` | tags=${tags.join(",")}` +
-                    ` | text=${postText.substring(0, 300)}`
-                );
-
-
-                continue;
-            }
-
-            vlogPassed++;
-
-
             // =================================================
             // LANGUAGE
             // =================================================
@@ -9798,8 +9783,27 @@ creatorInstanceHost:
                         100
                     ),
 
-                engagementScore
-            });
+               engagementScore
+};
+
+creatorSeeds.push(candidate);
+
+if (vlogScore < 16) {
+    lowVlogScore++;
+
+    console.log(
+        `📉 MASTODON LOW VLOG` +
+        ` | id=${statusId}` +
+        ` | score=${vlogScore}` +
+        ` | creator=${creatorName}` +
+        ` | tags=${tags.join(",")}`
+    );
+
+    continue;
+}
+
+vlogPassed++;
+candidates.push(candidate);
 
 
         } catch (error) {
@@ -9892,7 +9896,7 @@ const strongCountry =
 const possibleCountry =
     candidates.filter(
         item =>
-            item.countryConfidence >= 35 &&
+            item.countryConfidence >= 30 &&
             item.countryConfidence < 60
     );
 
@@ -10222,7 +10226,7 @@ async function buildWarmSocialFeed(
     await loadWarmDiscoveryCursors(country);
 
 
-const CITY_BATCH_SIZE = 12;
+const CITY_BATCH_SIZE = 16;
 
 const cityBatch =
     country !== "GLOBAL"
@@ -10267,7 +10271,7 @@ const results =
 
         fetchBlueskyVlogs(
     country,
-    30,
+    40,
     discoveryCursor.bluesky,
     cityBatch,
             true
@@ -10275,7 +10279,7 @@ const results =
 
         fetchMastodonVlogs(
             country,
-            30,
+            40,
             discoveryCursor.mastodon,
             true
         )
@@ -10332,7 +10336,7 @@ const results =
 // ========================================================
 
 const DISCOVERY_CREATOR_TARGET = 25;
-const DISCOVERY_MAX_EXTRA_PAGES = 2;
+const DISCOVERY_MAX_EXTRA_PAGES = 4;
 
 const countUniqueDiscoveredCreators = () => {
 
@@ -10421,6 +10425,39 @@ const mergeDiscoveryPage = (
     target.videos = Array.from(
         mergedVideos.values()
     );
+
+    const mergedCreatorSeeds = new Map();
+
+for (const item of [
+    ...(Array.isArray(target.creatorSeeds)
+        ? target.creatorSeeds
+        : []),
+
+    ...(Array.isArray(incoming?.creatorSeeds)
+        ? incoming.creatorSeeds
+        : [])
+]) {
+    const provider = cleanText(item?.provider).toLowerCase();
+
+    const creatorId = cleanText(
+        item?.creatorId || item?.authorDid
+    );
+
+    if (
+        provider &&
+        creatorId &&
+        !mergedCreatorSeeds.has(`${provider}:${creatorId}`)
+    ) {
+        mergedCreatorSeeds.set(
+            `${provider}:${creatorId}`,
+            item
+        );
+    }
+}
+
+target.creatorSeeds = Array.from(
+    mergedCreatorSeeds.values()
+);
 
     const nextCursor = incoming?.nextCursor
         ? String(incoming.nextCursor)
@@ -10623,6 +10660,30 @@ if (results[1].status === "fulfilled") {
             ? mastodonResult.nextCursor
             : null;
 }
+
+            const blueskyCreatorSeeds = Array.isArray(
+    blueskyResult?.creatorSeeds
+)
+    ? blueskyResult.creatorSeeds
+    : [];
+
+const mastodonCreatorSeeds = Array.isArray(
+    mastodonResult?.creatorSeeds
+)
+    ? mastodonResult.creatorSeeds
+    : [];
+
+void recordDiscoveredCreators(
+    "bluesky",
+    country,
+    blueskyCreatorSeeds
+);
+
+void recordDiscoveredCreators(
+    "mastodon",
+    country,
+    mastodonCreatorSeeds
+);
 
 await saveWarmDiscoveryCursors(
     country,
