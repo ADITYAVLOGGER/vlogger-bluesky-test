@@ -9651,8 +9651,8 @@ const countryConfidence =
             // =================================================
             // CANDIDATE
             // =================================================
-
-            candidates.push({
+const candidate = {
+            
 
                 uniqueId:
                     `mastodon_${statusId}`,
