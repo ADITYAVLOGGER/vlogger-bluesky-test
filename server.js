@@ -496,11 +496,14 @@ function isWarmSocialCacheUsable(
 
 const MASTODON_COUNTRY_CONFIG = {
 
-    IN: {
+       IN: {
         instances: [
-            "mastodon.social"
+            "mastodon.social",
+            "mastodon.online",
+            "mstdn.social"
         ]
     },
+
 
     JP: {
         instances: [
@@ -812,10 +815,14 @@ if (!identity) continue;
 
 if (
     cleanText(item?.creatorCountry).toUpperCase() === country &&
-    safeNumber(item?.creatorCountryConfidence) >= 70
+    (
+        safeNumber(item?.creatorCountryConfidence) >= 55 ||
+        existing.countryConfidence >= 55
+    )
 ) {
     existing.creatorCountry = country;
 }
+
                 
 
                 continue;
@@ -841,14 +848,23 @@ if (
                         item?.countryConfidence
                     ),
 
-                creatorCountry:
-    cleanText(item?.creatorCountry).toUpperCase() === country &&
-    safeNumber(item?.creatorCountryConfidence) >= 70
+                                creatorCountry:
+    (
+        cleanText(item?.creatorCountry).toUpperCase() === country &&
+        safeNumber(item?.creatorCountryConfidence) >= 55
+    ) ||
+    safeNumber(item?.countryScore ?? item?.countryConfidence) >= 55
         ? country
         : "UNKNOWN",
 
 creatorCountryConfidence:
-    safeNumber(item?.creatorCountryConfidence),
+    Math.max(
+        safeNumber(item?.creatorCountryConfidence),
+        safeNumber(item?.countryScore ?? item?.countryConfidence) >= 55
+            ? safeNumber(item?.countryScore ?? item?.countryConfidence)
+            : 0
+    ),
+
 
                 creatorAccountId:
     cleanText(item?.creatorAccountId),
@@ -958,11 +974,15 @@ creatorInstanceHost:
                         FieldValue.serverTimestamp();
                 }
 
-                if (
+                                if (
     /^[A-Z]{2}$/.test(country) &&
     creator.creatorCountry === country &&
-    creator.creatorCountryConfidence >= 70
+    (
+        creator.creatorCountryConfidence >= 55 ||
+        creator.countryConfidence >= 55
+    )
 ) {
+
     updates.creatorCountries =
         FieldValue.arrayUnion(country);
 
@@ -2973,7 +2993,8 @@ if (corporateAnnouncementPatterns.some(pattern => pattern.test(value))) {
          * Genuine vlog captions with meaningful text survive.
          */
         if (
-            withoutUrls.length < 15
+            withoutUrls.length < 4
+
         ) {
 
             return true;
@@ -3712,11 +3733,12 @@ function calculateCountryScore(
 
 
     // Local language alone helps, but cannot prove location.
-    if (
+        if (
         localLanguageMatches > 0
     ) {
-        score += 20;
+        score += 35;
     }
+
 
 
     // ========================================================
@@ -4596,8 +4618,9 @@ function getDynamicCityQueries(
             topicPool.length;
 
         // Direct city vlog discovery
+    
         queries.push(
-            `${cityName} vlog ${countryName}`
+            `${cityName} vlog`
         );
 
         // One rotating high-intent vlog category
@@ -4609,9 +4632,10 @@ function getDynamicCityQueries(
                 ];
 
             queries.push(
-                `${topic} ${cityName} ${countryName}`
+                `${topic} ${cityName}`
             );
         }
+
     }
 
     return [...new Set(queries)];
@@ -6213,34 +6237,34 @@ const hasVerifiedCreatorCountry = item =>
     cleanText(
         item?.creatorCountry
     ).toUpperCase() ===
-        cleanText(country).toUpperCase() &&
+        cleanText(countryCode).toUpperCase() &&
     safeNumber(
         item?.creatorCountryConfidence
-    ) >= 70;
+    ) >= 55;
 
 
 const strongCountry =
-    candidates.filter(
+    ranked.filter(
         item =>
             hasVerifiedCreatorCountry(item) ||
-            item.countryConfidence >= 60
+            item.countryScore >= 60
     );
 
 
 const possibleCountry =
-    candidates.filter(
+    ranked.filter(
         item =>
             !hasVerifiedCreatorCountry(item) &&
-            item.countryConfidence >= 30 &&
-            item.countryConfidence < 60
+            item.countryScore >= 30 &&
+            item.countryScore < 60
     );
 
 
 const weakCountry =
-    candidates.filter(
+    ranked.filter(
         item =>
             !hasVerifiedCreatorCountry(item) &&
-            item.countryConfidence < 30
+            item.countryScore < 30
     );
 
 
@@ -6709,15 +6733,16 @@ function calculateMastodonCountryScore(
         );
 
 
-    if (
+        if (
         lang &&
         config.languages.includes(
             lang
         )
     ) {
 
-        score += 20;
+        score += 35;
     }
+
 
 
     // ========================================================
@@ -9223,6 +9248,7 @@ if (includeSavedCreators) {
     // ========================================================
 
     const candidates = [];
+    const creatorSeeds = [];
 
 
     let videoStatuses = 0;
@@ -10375,7 +10401,7 @@ const results =
 // Maximum 5 extra pages per provider in each warm cycle.
 // Stop early when 25 unique creators are discovered.
 
-const DISCOVERY_CREATOR_TARGET = 25;
+const DISCOVERY_CREATOR_TARGET = 60;
 const DISCOVERY_MAX_EXTRA_PAGES = 5;
 
 const countUniqueDiscoveredCreators = () => {
