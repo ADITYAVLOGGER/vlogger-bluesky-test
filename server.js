@@ -495,8 +495,7 @@ function isWarmSocialCacheUsable(
 // ============================================================
 
 const MASTODON_COUNTRY_CONFIG = {
-
-       IN: {
+    GLOBAL: {
         instances: [
             "mastodon.social",
             "mastodon.online",
@@ -504,50 +503,13 @@ const MASTODON_COUNTRY_CONFIG = {
         ]
     },
 
-
+    // Sirf optional regional host overrides — baaki slots GLOBAL se auto-fill honge
     JP: {
         instances: [
             "mstdn.jp"
         ]
-    },
-
-    DE: {
-        instances: [
-            "mastodon.social"
-        ]
-    },
-
-    BR: {
-        instances: [
-            "mastodon.social"
-        ]
-    },
-
-    AE: {
-        instances: [
-            "mastodon.social"
-        ]
-    },
-
-    GLOBAL: {
-        instances: [
-            "mastodon.social"
-        ]
     }
 };
-
-// ============================================================
-// BLUESKY SESSION CACHE
-// ============================================================
-
-
-// ============================================================
-// BASIC HELPERS
-// ============================================================
-
-// ============================================================
-// MASTODON COUNTRY INSTANCE RESOLVER
-// ============================================================
 
 function getMastodonInstances(countryCode) {
 
@@ -563,13 +525,19 @@ function getMastodonInstances(countryCode) {
             process.env[envKey]
         );
 
+    const countryOverrides =
+        MASTODON_COUNTRY_CONFIG[country]?.instances || [];
+
+    const globalDefaults =
+        MASTODON_COUNTRY_CONFIG.GLOBAL.instances || [];
+
     const configuredInstances =
         envInstances
             ? envInstances.split(",")
-            : (
-                MASTODON_COUNTRY_CONFIG[country]?.instances ||
-                MASTODON_COUNTRY_CONFIG.GLOBAL.instances
-            );
+            : [
+                ...countryOverrides,
+                ...globalDefaults
+            ];
 
     const safeInstances =
         [
@@ -588,6 +556,7 @@ function getMastodonInstances(countryCode) {
         ? safeInstances
         : ["mastodon.social"];
 }
+
 
 function sendJson(
     res,
@@ -4577,13 +4546,8 @@ function getDynamicCityQueries(
         ? cityBatch.cities
         : [];
 
-    const topicPool =
-    cleanText(countryCode).toUpperCase() === "IN"
-        ? [
-            ...CITY_DISCOVERY_QUERY_TOPICS,
-            ...INDIA_CITY_DISCOVERY_QUERY_TOPICS
-        ]
-        : CITY_DISCOVERY_QUERY_TOPICS;
+        const topicPool = CITY_DISCOVERY_QUERY_TOPICS;
+
 
     const safeTopicCount = Math.max(
     1,
@@ -6361,7 +6325,7 @@ console.log(
                     array.indexOf(id) ===
                     index
             )
-            .slice(-25);
+            .slice(-150);
 
 
     // ========================================================
@@ -11908,7 +11872,7 @@ if (
             body?.type
         )
             .toLowerCase()
-            .slice(0, 30);
+            .slice(0, 80);
 
     const postId =
         cleanText(
