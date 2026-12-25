@@ -2119,9 +2119,10 @@ function getRotatingCountryQueryBatch(
     }
 
     // Rotate query batch every 6 hours.
-    const rotationWindow = Math.floor(
-        Date.now() / (6 * 60 * 60 * 1000)
+        const rotationWindow = Math.floor(
+        Date.now() / (2 * 60 * 1000)
     );
+
 
     const countrySeed = String(countryCode || "")
         .toUpperCase()
@@ -2150,69 +2151,48 @@ function getRotatingCountryQueryBatch(
     return selected;
 }
 
+function getDynamicCountryTags(countryCode) {
+    const code = cleanText(countryCode).toUpperCase();
+    const countryName = getCountryDisplayName(code);
+
+    const compactCountry = countryName
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-z0-9]/g, "");
+
+    const cityBatch = getCountryCityBatch(code, 0, 12);
+    const cityTags = (cityBatch.cities || [])
+        .map(city =>
+            cleanText(city?.name)
+                .toLowerCase()
+                .normalize("NFD")
+                .replace(/[\u0300-\u036f]/g, "")
+                .replace(/[^a-z0-9]/g, "")
+        )
+        .filter(slug => slug.length >= 3)
+        .map(slug => `#${slug}vlog`);
+
+    return [
+        ...new Set([
+            ...(compactCountry
+                ? [
+                    `#${compactCountry}vlog`,
+                    `#${compactCountry}daily`,
+                    `#dailyvlog${compactCountry}`,
+                    `#${compactCountry}food`,
+                    `#${compactCountry}travel`
+                ]
+                : []),
+            ...cityTags,
+            "#dailyvlog",
+            "#minivlog",
+            "#dayinmylife"
+        ])
+    ];
+}
 
 
-const COUNTRY_DISCOVERY_TAGS = {
-
-    IN: [
-        "#indiavlog",
-        "#indianvlogger",
-        "#hindivlog",
-        "#bengalivlog",
-        "#tamilvlog",
-        "#teluguvlog",
-        "#marathivlog",
-        "#malayalamvlog",
-        "#punjabivlog",
-        "#gujarativlog",
-        "#kannadavlog",
-        "#dayinmylife"
-    ],
-
-    JP: [
-        "#japanvlog",
-        "#日常vlog",
-        "#旅行",
-        "#食べ歩き",
-        "#日本の日常",
-        "#暮らし",
-        "#料理",
-        "#日常生活"
-    ],
-
-    DE: [
-        "#deutschlandvlog",
-        "#alltagsvlog",
-        "#tagesablauf",
-        "#reisevlog",
-        "#familienvlog",
-        "#studentenleben",
-        "#alltag",
-        "#minivlog"
-    ],
-
-    BR: [
-        "#vlogbrasil",
-        "#rotinadiaria",
-        "#minivlog",
-        "#viagem",
-        "#vidareal",
-        "#vlogbrasileiro",
-        "#diariovlog",
-        "#comidabrasileira"
-    ],
-
-    AE: [
-        "#uaevlog",
-        "#dubaivlog",
-        "#dubailife",
-        "#uaetravel",
-        "#abudhabivlog",
-        "#dailylife",
-        "#uaefood",
-        "#minivlog"
-    ]
-};
 
 
 function getCountryQueries(countryCode) {
@@ -2263,8 +2243,7 @@ function getCountryQueries(countryCode) {
 
     ];
 
-    const localTags =
-        COUNTRY_DISCOVERY_TAGS[code] || [
+        const localTags = getDynamicCountryTags(code); || [
 
             `#${compactCountry}vlog`,
             `#${compactCountry}daily`,
@@ -12262,6 +12241,89 @@ if (
             country
         );
 
+                    // ============================================================
+                // YOUTUBE-STYLE PAGINATED FEED (V2)
+                // GET /api/feed/v2?country=IN&limit=15&cursor=<publishedAtMs>
+                // ============================================================
+
+                if (req.method === "GET" && pathname === "/api/feed/v2") {
+                    const rawCountry = cleanText(
+                        requestUrl.searchParams.get("country")
+                    ).toUpperCase();
+
+                    const country =
+                        rawCountry === "GLOBAL"
+                            ? "GLOBAL"
+                            : (/^[A-Z]{2}$/.test(rawCountry) ? rawCountry : "GLOBAL");
+
+                    const limit = Math.min(
+                        Math.max(Number(requestUrl.searchParams.get("limit")) || 15, 1),
+                        30
+                    );
+
+                    const rawCursor = Number(requestUrl.searchParams.get("cursor"));
+                    const cursor =
+                        Number.isFinite(rawCursor) && rawCursor > 0 ? rawCursor : null;
+
+                    let items = [];
+
+                    if (firebaseAdminReady) {
+                        try {
+                            let query = admin
+                                .firestore()
+                                .collection(INDEXED_VIDEOS_COLLECTION)
+                                .where("country", "==", country)
+                                .orderBy("publishedAt", "desc")
+                                .limit(limit * 2);
+
+                            if (cursor !== null) {
+                                query = query.where("publishedAt", "<", cursor);
+                            }
+
+                            const snapshot = await query.get();
+                            items = snapshot.docs
+                                .map(doc => doc.data() || {})
+                                .filter(isSafeSocialVideo);
+                        } catch (error) {
+                            console.log(
+                                `⚠️ FEED V2 INDEX QUERY FALLBACK | country=${country} |`,
+                                error?.message || error
+                            );
+                        }
+                    }
+
+                    if (items.length === 0 && cursor === null) {
+                        const warmEntry = getWarmSocialCacheEntry(country);
+                        if (Array.isArray(warmEntry?.videos)) {
+                            items = warmEntry.videos.filter(isSafeSocialVideo);
+                        } else {
+                            const built = await buildWarmSocialFeed(country);
+                            void upsertIndexedVideos(country, built);
+                            items = built.filter(isSafeSocialVideo);
+                        }
+                    }
+
+                    const mixed = interleaveByProviderServer(items).slice(0, limit);
+                    const nextCursor =
+                        mixed.length > 0
+                            ? safeNumber(mixed[mixed.length - 1].publishedAt) || null
+                            : null;
+
+                    sendJson(res, 200, {
+                        status: "success",
+                        source: "indexed_feed_v2",
+                        country,
+                        requested: limit,
+                        returned: mixed.length,
+                        nextCursor,
+                        hasMore: mixed.length >= limit && nextCursor !== null,
+                        timeMs: Date.now() - startedAt,
+                        videos: mixed
+                    });
+
+                    return;
+                }
+
 
     // ========================================================
     // CASE 1: FRESH CACHE
@@ -12353,6 +12415,7 @@ hasMore:
         return;
     }
 
+    
 
     // ========================================================
     // CASE 2: STALE BUT USABLE
@@ -13139,6 +13202,187 @@ async function warmSocialFeedsOnStartup() {
         "🔥 STARTUP WARMING FINISHED"
     );
 }
+
+// ============================================================
+// YOUTUBE-STYLE PRE-INDEXED CATALOG (FIRESTORE)
+// ============================================================
+
+const INDEXED_VIDEOS_COLLECTION = "indexed_videos";
+const INDEXER_INTERVAL_MS = 20 * 60 * 1000;
+
+function interleaveByProviderServer(videos = []) {
+    const queues = {
+        bluesky: [],
+        mastodon: [],
+        other: []
+    };
+
+    for (const item of videos) {
+        const provider = cleanText(item?.provider).toLowerCase();
+        if (queues[provider]) {
+            queues[provider].push(item);
+        } else {
+            queues.other.push(item);
+        }
+    }
+
+    const buckets = [queues.bluesky, queues.mastodon, queues.other].filter(
+        list => list.length > 0
+    );
+
+    const mixed = [];
+    while (true) {
+        let added = false;
+        for (const bucket of buckets) {
+            if (bucket.length > 0) {
+                mixed.push(bucket.shift());
+                added = true;
+            }
+        }
+        if (!added) break;
+    }
+
+    return mixed;
+}
+
+async function upsertIndexedVideos(countryCode, videos) {
+    if (!firebaseAdminReady || !Array.isArray(videos) || videos.length === 0) {
+        return 0;
+    }
+
+    const country = cleanText(countryCode || "GLOBAL").toUpperCase();
+    const db = admin.firestore();
+    const batch = db.batch();
+    let written = 0;
+
+    for (const item of videos) {
+        if (!isSafeSocialVideo(item)) continue;
+
+        const uniqueId = cleanText(item?.uniqueId || item?.id);
+        const videoUrl = cleanText(item?.videoUrl);
+        if (!uniqueId || !videoUrl) continue;
+
+        const countryConfidence = safeNumber(
+            item?.countryConfidence ?? item?.countryScore
+        );
+        const creatorConfidence = safeNumber(item?.creatorCountryConfidence);
+
+        if (
+            country !== "GLOBAL" &&
+            countryConfidence < 55 &&
+            creatorConfidence < 70
+        ) {
+            continue;
+        }
+
+        const docId = Buffer.from(uniqueId)
+            .toString("base64url")
+            .slice(0, 120);
+
+        const ref = db.collection(INDEXED_VIDEOS_COLLECTION).doc(docId);
+        const publishedAt = safeNumber(item?.publishedAt) || Date.now();
+
+        batch.set(
+            ref,
+            {
+                uniqueId,
+                provider: cleanText(item?.provider).toLowerCase(),
+                country,
+                videoUrl,
+                thumbnailUrl: item?.thumbnailUrl || null,
+                originalPostUrl: item?.originalPostUrl || null,
+                title: cleanText(item?.title || item?.caption).slice(0, 180),
+                description: cleanText(item?.description || item?.caption).slice(0, 600),
+                creatorId: cleanText(item?.creatorId),
+                creatorName: cleanText(item?.creatorName),
+                creatorHandle: cleanText(item?.creatorHandle),
+                creatorAvatar: item?.creatorAvatar || null,
+                language: item?.language || null,
+                detectedCountry: country === "GLOBAL" ? null : country,
+                views: safeNumber(item?.views),
+                likes: safeNumber(item?.likes),
+                comments: safeNumber(item?.comments),
+                shares: safeNumber(item?.shares),
+                countryConfidence,
+                creatorCountryConfidence: creatorConfidence,
+                vlogScore: safeNumber(item?.vlogScore),
+                engagementScore: safeNumber(item?.engagementScore),
+                publishedAt,
+                indexedAtMs: Date.now()
+            },
+            { merge: true }
+        );
+
+        written++;
+        if (written >= 400) break;
+    }
+
+    if (written > 0) {
+        await batch.commit();
+    }
+
+    return written;
+}
+
+async function runBackgroundCatalogIndex(countryCode) {
+    const code = cleanText(countryCode).toUpperCase();
+    if (!code) return;
+
+    try {
+        const built = await buildWarmSocialFeed(code);
+        const saved = await upsertIndexedVideos(code, built);
+        console.log(
+            `📦 INDEXER DONE | country=${code} | built=${built.length} | saved=${saved}`
+        );
+    } catch (error) {
+        console.log(
+            `⚠️ INDEXER ERROR | country=${code} |`,
+            error?.message || error
+        );
+    }
+}
+
+const activeCountries = new Map();
+const ACTIVE_COUNTRY_TTL_MS = 24 * 60 * 60 * 1000;
+let indexerCursor = 0;
+
+function markCountryActive(countryCode) {
+    const code = cleanText(countryCode).toUpperCase();
+    if (/^[A-Z]{2}$/.test(code) || code === "GLOBAL") {
+        activeCountries.set(code, Date.now());
+    }
+}
+
+async function runNextGlobalIndexCycle() {
+    const now = Date.now();
+    for (const [code, lastSeen] of activeCountries.entries()) {
+        if (now - lastSeen > ACTIVE_COUNTRY_TTL_MS) {
+            activeCountries.delete(code);
+        }
+    }
+
+    const queue = Array.from(activeCountries.keys());
+    if (queue.length === 0) return;
+
+    const targetCountry = queue[indexerCursor % queue.length];
+    indexerCursor++;
+
+    await runBackgroundCatalogIndex(targetCountry);
+}
+
+setInterval(() => {
+    void runNextGlobalIndexCycle();
+}, 10 * 60 * 1000);
+
+
+setTimeout(() => {
+    void runBackgroundCatalogIndex("IN");
+}, 15_000);
+
+setInterval(() => {
+    void runBackgroundCatalogIndex("IN");
+}, INDEXER_INTERVAL_MS);
+
 
 // ============================================================
 // START SERVER
