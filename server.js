@@ -2243,18 +2243,7 @@ function getCountryQueries(countryCode) {
 
     ];
 
-        const localTags = getDynamicCountryTags(code); || [
-
-            `#${compactCountry}vlog`,
-            `#${compactCountry}daily`,
-            "#dailyvlog",
-            "#minivlog",
-            "#dayinmylife",
-            "#lifestylevlog",
-            "#travelvlog",
-            "#foodvlog"
-
-        ];
+        const localTags = getDynamicCountryTags(code);
 
     const selectedPhrases =
         getRotatingCountryQueryBatch(
@@ -11247,14 +11236,8 @@ function evaluateCreatorVlogProfile(creatorItems = []) {
                 WARM_SOCIAL_CACHE_LIMIT - localVideos.length
             );
 
-            const globalVideos =
-                country === "GLOBAL" || neededFallback === 0
-                    ? []
-                    : collectRoundRobin(
-                        fallbackGlobalGroups,
-                        neededFallback,
-                        1
-                    );
+                        const globalVideos = [];
+
 
             console.log(
                 `🌍 SMART COUNTRY + FALLBACK` +
@@ -12246,84 +12229,7 @@ if (
                 // GET /api/feed/v2?country=IN&limit=15&cursor=<publishedAtMs>
                 // ============================================================
 
-                if (req.method === "GET" && pathname === "/api/feed/v2") {
-                    const rawCountry = cleanText(
-                        requestUrl.searchParams.get("country")
-                    ).toUpperCase();
-
-                    const country =
-                        rawCountry === "GLOBAL"
-                            ? "GLOBAL"
-                            : (/^[A-Z]{2}$/.test(rawCountry) ? rawCountry : "GLOBAL");
-
-                    const limit = Math.min(
-                        Math.max(Number(requestUrl.searchParams.get("limit")) || 15, 1),
-                        30
-                    );
-
-                    const rawCursor = Number(requestUrl.searchParams.get("cursor"));
-                    const cursor =
-                        Number.isFinite(rawCursor) && rawCursor > 0 ? rawCursor : null;
-
-                    let items = [];
-
-                    if (firebaseAdminReady) {
-                        try {
-                            let query = admin
-                                .firestore()
-                                .collection(INDEXED_VIDEOS_COLLECTION)
-                                .where("country", "==", country)
-                                .orderBy("publishedAt", "desc")
-                                .limit(limit * 2);
-
-                            if (cursor !== null) {
-                                query = query.where("publishedAt", "<", cursor);
-                            }
-
-                            const snapshot = await query.get();
-                            items = snapshot.docs
-                                .map(doc => doc.data() || {})
-                                .filter(isSafeSocialVideo);
-                        } catch (error) {
-                            console.log(
-                                `⚠️ FEED V2 INDEX QUERY FALLBACK | country=${country} |`,
-                                error?.message || error
-                            );
-                        }
-                    }
-
-                    if (items.length === 0 && cursor === null) {
-                        const warmEntry = getWarmSocialCacheEntry(country);
-                        if (Array.isArray(warmEntry?.videos)) {
-                            items = warmEntry.videos.filter(isSafeSocialVideo);
-                        } else {
-                            const built = await buildWarmSocialFeed(country);
-                            void upsertIndexedVideos(country, built);
-                            items = built.filter(isSafeSocialVideo);
-                        }
-                    }
-
-                    const mixed = interleaveByProviderServer(items).slice(0, limit);
-                    const nextCursor =
-                        mixed.length > 0
-                            ? safeNumber(mixed[mixed.length - 1].publishedAt) || null
-                            : null;
-
-                    sendJson(res, 200, {
-                        status: "success",
-                        source: "indexed_feed_v2",
-                        country,
-                        requested: limit,
-                        returned: mixed.length,
-                        nextCursor,
-                        hasMore: mixed.length >= limit && nextCursor !== null,
-                        timeMs: Date.now() - startedAt,
-                        videos: mixed
-                    });
-
-                    return;
-                }
-
+                
 
     // ========================================================
     // CASE 1: FRESH CACHE
@@ -12644,6 +12550,87 @@ hasMore:
     return;
 }
 
+                                if (req.method === "GET" && pathname === "/api/feed/v2") {
+                    const rawCountry = cleanText(
+                        requestUrl.searchParams.get("country")
+                    ).toUpperCase();
+
+                    const country =
+                        rawCountry === "GLOBAL"
+                            ? "GLOBAL"
+                            : (/^[A-Z]{2}$/.test(rawCountry) ? rawCountry : "GLOBAL");
+
+                    markCountryActive(country);
+
+                    const limit = Math.min(
+                        Math.max(Number(requestUrl.searchParams.get("limit")) || 15, 1),
+                        30
+                    );
+
+                    const rawCursor = Number(requestUrl.searchParams.get("cursor"));
+                    const cursor =
+                        Number.isFinite(rawCursor) && rawCursor > 0 ? rawCursor : null;
+
+                    let items = [];
+
+                    if (firebaseAdminReady) {
+                        try {
+                            let query = admin
+                                .firestore()
+                                .collection(INDEXED_VIDEOS_COLLECTION)
+                                .where("country", "==", country)
+                                .orderBy("publishedAt", "desc")
+                                .limit(limit * 2);
+
+                            if (cursor !== null) {
+                                query = query.where("publishedAt", "<", cursor);
+                            }
+
+                            const snapshot = await query.get();
+                            items = snapshot.docs
+                                .map(doc => doc.data() || {})
+                                .filter(isSafeSocialVideo);
+                        } catch (error) {
+                            console.log(
+                                `⚠️ FEED V2 INDEX QUERY FALLBACK | country=${country} |`,
+                                error?.message || error
+                            );
+                        }
+                    }
+
+                    if (items.length === 0 && cursor === null) {
+                        const warmEntry = getWarmSocialCacheEntry(country);
+                        if (Array.isArray(warmEntry?.videos)) {
+                            items = warmEntry.videos.filter(isSafeSocialVideo);
+                        } else {
+                            const built = await buildWarmSocialFeed(country);
+                            void upsertIndexedVideos(country, built);
+                            items = built.filter(isSafeSocialVideo);
+                        }
+                    }
+
+                    const mixed = interleaveByProviderServer(items).slice(0, limit);
+                    const nextCursor =
+                        mixed.length > 0
+                            ? safeNumber(mixed[mixed.length - 1].publishedAt) || null
+                            : null;
+
+                    sendJson(res, 200, {
+                        status: "success",
+                        source: "indexed_feed_v2",
+                        country,
+                        requested: limit,
+                        returned: mixed.length,
+                        nextCursor,
+                        hasMore: mixed.length >= limit && nextCursor !== null,
+                        timeMs: Date.now() - startedAt,
+                        videos: mixed
+                    });
+
+                    return;
+                }
+
+                
                 // =================================================
                 // BLUESKY VLOGS
                 // =================================================
@@ -13123,10 +13110,10 @@ async function warmSocialFeedsOnStartup() {
      * Later we can expand this list without touching
      * Android.
      */
-    const countries = [
-        "GLOBAL",
-        "IN"
-    ];
+    const countries = (process.env.STARTUP_WARM_COUNTRIES || "GLOBAL")
+        .split(",")
+        .map(c => cleanText(c).toUpperCase())
+        .filter(c => c === "GLOBAL" || /^[A-Z]{2}$/.test(c));
 
 
     console.log(
@@ -13373,16 +13360,6 @@ async function runNextGlobalIndexCycle() {
 setInterval(() => {
     void runNextGlobalIndexCycle();
 }, 10 * 60 * 1000);
-
-
-setTimeout(() => {
-    void runBackgroundCatalogIndex("IN");
-}, 15_000);
-
-setInterval(() => {
-    void runBackgroundCatalogIndex("IN");
-}, INDEXER_INTERVAL_MS);
-
 
 // ============================================================
 // START SERVER
