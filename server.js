@@ -11838,7 +11838,7 @@ if (
             ) || 0,
             0
         ),
-        120
+        600
     );
 
 
@@ -11872,12 +11872,71 @@ if (
         )
     ) {
 
-        // const videos =
-        //     cacheEntry.videos
-        //         .slice(
-        //             0,
-        //             requestedLimit
-        //         );
+
+        const currentSafeCount =
+    (Array.isArray(cacheEntry?.videos)
+        ? cacheEntry.videos
+        : []
+    ).filter(isSafeSocialVideo).length;
+
+// Current cache exhausted: fetch next provider pages.
+if (requestedOffset >= currentSafeCount) {
+
+    console.log(
+        `📲 SCROLL NEXT PAGE REQUEST` +
+        ` | country=${country}` +
+        ` | offset=${requestedOffset}` +
+        ` | cached=${currentSafeCount}`
+    );
+
+    try {
+        await buildWarmSocialFeed(country);
+    } catch (error) {
+        console.log(
+            `⚠️ SCROLL DISCOVERY FAILED` +
+            ` | country=${country}` +
+            ` | error=${error?.message || error}`
+        );
+    }
+
+    const refreshedEntry =
+        getWarmSocialCacheEntry(country);
+
+    const refreshedVideos =
+        (Array.isArray(refreshedEntry?.videos)
+            ? refreshedEntry.videos
+            : []
+        ).filter(isSafeSocialVideo);
+
+    const pageVideos =
+        refreshedVideos.slice(
+            requestedOffset,
+            requestedOffset + requestedLimit
+        );
+
+    const nextOffset =
+        requestedOffset + pageVideos.length;
+
+    const hasMore =
+        nextOffset < refreshedVideos.length;
+
+    sendJson(res, 200, {
+        status: "success",
+        source: "scroll_discovery",
+        cacheState: "refreshed",
+        country,
+        requested: requestedLimit,
+        returned: pageVideos.length,
+        offset: requestedOffset,
+        nextOffset: hasMore ? nextOffset : null,
+        hasMore,
+        timeMs: Date.now() - startedAt,
+        videos: pageVideos
+    });
+
+    return;
+}
+        
        const safeVideos =
     (Array.isArray(cacheEntry?.videos)
         ? cacheEntry.videos
