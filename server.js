@@ -32,7 +32,7 @@ const WARM_SOCIAL_CACHE_STALE_MS =
     60 * 60 * 1000; // stale fallback up to 1 hour
 
 const WARM_SOCIAL_CACHE_LIMIT =
-    120;
+    600;
 
 /*
  * country -> {
@@ -312,109 +312,41 @@ function saveWarmSocialCache(
         );
 
 
-   const unique =
-    new Map();
+   const unique = new Map();
 
-// Safe video posts se creator discovery.
-// Low vlog-score posts yahan sirf creator verification ke liye rahenge;
-// unhe final feed mein automatically add nahi kiya jayega.
-// const creatorSeeds =
-//     new Map();
+// 1. Keep existing cached videos first
+if (Array.isArray(existing?.videos)) {
+    for (const item of existing.videos) {
+        const id = cleanText(item?.uniqueId || item?.id);
+        const videoUrl = cleanText(item?.videoUrl);
+        const key = id || videoUrl;
 
-
-    /*
-     * New results first.
-     */
-    safeVideos.forEach(
-        item => {
-
-            const id =
-                cleanText(
-                    item?.uniqueId ||
-                    item?.id
-                );
-
-            const videoUrl =
-                cleanText(
-                    item?.videoUrl
-                );
-
-            const key =
-                id || videoUrl;
-
-
-            // if (
-            //     key &&
-            //     videoUrl
-            // ) {
-
-            //     unique.set(
-            //         key,
-            //         item
-            //     );
-            // }
-            if (
-    key &&
-    videoUrl &&
-    isSafeSocialVideo(item)
-) {
-    unique.set(key, item);
-}
+        if (
+            key &&
+            videoUrl &&
+            isSafeSocialVideo(item) &&
+            !unique.has(key)
+        ) {
+            unique.set(key, item);
         }
-    );
-
-
-    /*
-     * Keep older cached videos too.
-     */
-    if (
-        Array.isArray(
-            existing?.videos
-        )
-    ) {
-
-        existing.videos.forEach(
-            item => {
-
-                const id =
-                    cleanText(
-                        item?.uniqueId ||
-                        item?.id
-                    );
-
-                const videoUrl =
-                    cleanText(
-                        item?.videoUrl
-                    );
-
-                const key =
-                    id || videoUrl;
-
-
-                // if (
-                //     key &&
-                //     videoUrl &&
-                //     !unique.has(key)
-                // ) {
-
-                //     unique.set(
-                //         key,
-                //         item
-                //     );
-                // }
-
-                if (
-    key &&
-    videoUrl &&
-    isSafeSocialVideo(item) &&
-    !unique.has(key)
-) {
-    unique.set(key, item);
-}
-                
-            }
-        );
     }
+}
+
+// 2. Append newly discovered videos
+for (const item of safeVideos) {
+    const id = cleanText(item?.uniqueId || item?.id);
+    const videoUrl = cleanText(item?.videoUrl);
+    const key = id || videoUrl;
+
+    if (
+        key &&
+        videoUrl &&
+        isSafeSocialVideo(item) &&
+        !unique.has(key)
+    ) {
+        unique.set(key, item);
+    }
+}
 
 
     const finalVideos =
@@ -10324,320 +10256,19 @@ const results =
 
             
 // ========================================================
-// PATCH 1 — BOUNDED SECOND DISCOVERY PAGE
-// Fetch one extra page only when creator diversity is low.
+// SCROLL-DRIVEN DISCOVERY
+// Initial request fetches only the first provider page.
+// Further pages will be fetched when the feed needs them.
 // ========================================================
 
-// ========================================================
-// PATCH C — CONTROLLED MULTI-PAGE DISCOVERY
-// Maximum 5 extra pages per provider in each warm cycle.
-// Stop early when 25 unique creators are discovered.
-
-const DISCOVERY_CREATOR_TARGET = 60;
-const DISCOVERY_MAX_EXTRA_PAGES = 5;
-
-const countUniqueDiscoveredCreators = () => {
-
-    const creatorKeys = new Set();
-
-    const providerResults = [
-        {
-            provider: "bluesky",
-            result: blueskyResult
-        },
-        {
-            provider: "mastodon",
-            result: mastodonResult
-        }
-    ];
-
-    for (const entry of providerResults) {
-
-        const result = entry.result;
-
-        const items = [
-            ...(Array.isArray(result?.videos)
-                ? result.videos
-                : []),
-
-            ...(Array.isArray(result?.creatorSeeds)
-                ? result.creatorSeeds
-                : [])
-        ];
-
-        for (const item of items) {
-
-            const identity =
-                getCreatorRegistryIdentity(
-                    entry.provider,
-                    item
-                );
-
-            if (identity) {
-                creatorKeys.add(identity);
-            }
-        }
-    }
-
-    return creatorKeys.size;
-};
-
-const mergeDiscoveryPage = (
-    target,
-    incoming,
-    requestedCursor
-) => {
-
-    const existingVideos = Array.isArray(target?.videos)
-        ? target.videos
-        : [];
-
-    const incomingVideos = Array.isArray(incoming?.videos)
-        ? incoming.videos
-        : [];
-
-    const mergedVideos = new Map();
-
-    // Add existing videos first.
-    for (const item of existingVideos) {
-
-        const key = cleanText(
-            item?.uniqueId ||
-            item?.id ||
-            item?.videoUrl
-        );
-
-        if (key && !mergedVideos.has(key)) {
-            mergedVideos.set(key, item);
-        }
-    }
-
-    const existingUniqueCount = mergedVideos.size;
-    let added = 0;
-
-    // Add only genuinely new videos.
-    for (const item of incomingVideos) {
-
-        const key = cleanText(
-            item?.uniqueId ||
-            item?.id ||
-            item?.videoUrl
-        );
-
-        if (!key || mergedVideos.has(key)) {
-            continue;
-        }
-
-        mergedVideos.set(key, item);
-        added++;
-    }
-
-    target.videos = Array.from(
-        mergedVideos.values()
-    );
-
-const mergedCreatorSeeds = new Map();
-
-for (const item of [
-    ...(Array.isArray(target.creatorSeeds)
-        ? target.creatorSeeds
-        : []),
-
-    ...(Array.isArray(incoming?.creatorSeeds)
-        ? incoming.creatorSeeds
-        : [])
-]) {
-
-    const provider =
-        cleanText(item?.provider).toLowerCase();
-
-    const identity =
-        getCreatorRegistryIdentity(
-            provider,
-            item
-        );
-
-    if (
-        identity &&
-        !mergedCreatorSeeds.has(identity)
-    ) {
-        mergedCreatorSeeds.set(
-            identity,
-            item
-        );
-    }
-}
-
-target.creatorSeeds = Array.from(
-    mergedCreatorSeeds.values()
+console.log(
+    `📲 INITIAL PROVIDER PAGE` +
+    ` | country=${country}` +
+    ` | blueskyVideos=${blueskyResult?.videos?.length || 0}` +
+    ` | mastodonVideos=${mastodonResult?.videos?.length || 0}` +
+    ` | blueskyHasMore=${Boolean(blueskyResult?.hasMore)}` +
+    ` | mastodonHasMore=${Boolean(mastodonResult?.hasMore)}`
 );
-
-    const nextCursor = incoming?.nextCursor
-        ? String(incoming.nextCursor)
-        : null;
-
-    const previousCursor = requestedCursor
-        ? String(requestedCursor)
-        : null;
-
-    // Stop pagination if the provider repeats its cursor.
-    const cursorAdvanced = Boolean(
-        nextCursor &&
-        nextCursor !== previousCursor
-    );
-
-    target.hasMore = Boolean(
-        incoming?.hasMore &&
-        cursorAdvanced
-    );
-
-    target.nextCursor = target.hasMore
-        ? incoming.nextCursor
-        : null;
-
-    if (incoming?.nextCityOffset !== undefined) {
-        target.nextCityOffset =
-            incoming.nextCityOffset;
-    }
-
-    if (!cursorAdvanced && incoming?.hasMore) {
-        console.log(
-            `⚠️ DISCOVERY CURSOR DID NOT ADVANCE` +
-            ` | existingUnique=${existingUniqueCount}` +
-            ` | incoming=${incomingVideos.length}`
-        );
-    }
-
-    return added;
-};
-
-for (
-    let page = 1;
-    page <= DISCOVERY_MAX_EXTRA_PAGES;
-    page++
-) {
-
-    const creatorsBefore =
-        countUniqueDiscoveredCreators();
-
-    if (creatorsBefore >= DISCOVERY_CREATOR_TARGET) {
-        break;
-    }
-
-    const extraTasks = [];
-
-    if (
-        results[0].status === "fulfilled" &&
-        blueskyResult?.hasMore &&
-        blueskyResult?.nextCursor
-    ) {
-        extraTasks.push({
-            provider: "bluesky",
-            index: 0,
-            cursor: blueskyResult.nextCursor,
-            promise: fetchBlueskyVlogs(
-                country,
-                30,
-                blueskyResult.nextCursor,
-                cityBatch
-            )
-        });
-    }
-
-    if (
-        results[1].status === "fulfilled" &&
-        mastodonResult?.hasMore &&
-        mastodonResult?.nextCursor
-    ) {
-        extraTasks.push({
-            provider: "mastodon",
-            index: 1,
-            cursor: mastodonResult.nextCursor,
-            promise: fetchMastodonVlogs(
-                country,
-                30,
-                mastodonResult.nextCursor
-            )
-        });
-    }
-
-    if (extraTasks.length === 0) {
-        break;
-    }
-
-    console.log(
-        `🔎 MULTI PAGE DISCOVERY START` +
-        ` | country=${country}` +
-        ` | page=${page}` +
-        ` | creators=${creatorsBefore}` +
-        ` | providers=${extraTasks.length}`
-    );
-
-    const extraResults = await Promise.allSettled(
-        extraTasks.map(task => task.promise)
-    );
-
-    let totalAdded = 0;
-
-    for (let i = 0; i < extraTasks.length; i++) {
-
-        const task = extraTasks[i];
-        const extra = extraResults[i];
-
-        if (extra.status !== "fulfilled") {
-
-            console.log(
-                `⚠️ MULTI PAGE FAILED` +
-                ` | provider=${task.provider}` +
-                ` | page=${page}` +
-                ` | error=${extra.reason?.message || "unknown"}`
-            );
-
-            continue;
-        }
-
-        const targetResult =
-            results[task.index].value;
-
-        const added = mergeDiscoveryPage(
-    targetResult,
-    extra.value,
-    task.cursor
-);
-
-        totalAdded += added;
-
-        console.log(
-            `✅ MULTI PAGE MERGED` +
-            ` | provider=${task.provider}` +
-            ` | page=${page}` +
-            ` | added=${added}` +
-            ` | total=${targetResult.videos.length}` +
-            ` | hasMore=${targetResult.hasMore}`
-        );
-    }
-
-    const creatorsAfter =
-        countUniqueDiscoveredCreators();
-
-    console.log(
-        `📊 MULTI PAGE RESULT` +
-        ` | country=${country}` +
-        ` | page=${page}` +
-        ` | creatorsBefore=${creatorsBefore}` +
-        ` | creatorsAfter=${creatorsAfter}` +
-        ` | videosAdded=${totalAdded}`
-    );
-
-    if (creatorsAfter >= DISCOVERY_CREATOR_TARGET) {
-        break;
-    }
-}
-
-            
-            // --------------------------------------------------------
-// SAVE NEXT DISCOVERY PAGE FOR THE NEXT WARM REFRESH
-// --------------------------------------------------------
 
 const nextDiscoveryCursor = {
     ...discoveryCursor
