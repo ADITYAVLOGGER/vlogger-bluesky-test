@@ -75,6 +75,25 @@ async function initPostgresCatalog() {
                 ON indexed_videos (country, published_at DESC);
         `);
 
+                await pgPool.query(`
+            DELETE FROM indexed_videos
+            WHERE country = 'GLOBAL';
+        `);
+
+
+                await pgPool.query(`
+            DELETE FROM indexed_videos
+            WHERE payload::text ILIKE '%amazon.com%'
+               OR payload::text ILIKE '%amzn.to%'
+               OR payload::text ILIKE '%AmazonFinds%'
+               OR payload::text ILIKE '%cocosonline%'
+               OR payload::text ILIKE '%novelty gift%'
+               OR payload::text ILIKE '%usdailydeals%'
+               OR payload::text ILIKE '%promo code%'
+               OR payload::text ILIKE '%add to cart%';
+        `);
+
+
         const { rows } = await pgPool.query(`
             SELECT country, payload
             FROM indexed_videos
@@ -113,6 +132,8 @@ async function saveCatalogPostgres(countryCode, videos = []) {
 
     for (const item of videos) {
         if (!isSafeSocialVideo(item)) continue;
+        if (!isStrictCountryMatch(country, item)) continue;
+
         const uniqueId = cleanText(item?.uniqueId || item?.id);
         const videoUrl = cleanText(item?.videoUrl);
         if (!uniqueId || !videoUrl) continue;
@@ -2711,6 +2732,29 @@ function isAdultContent(text = "") {
 // RECHECK NORMALIZED VIDEOS BEFORE CACHE / API RESPONSE
 // ============================================================
 
+function isCommercialSpamText(text = "", authorMeta = "") {
+    const combinedText = String(text || "").toLowerCase();
+    const combinedAuthor = String(authorMeta || "").toLowerCase();
+
+    const spamTextPatterns = [
+        /\b(?:amazon\.[a-z.]{2,6}|amzn\.to|flipkart\.com|myntra\.com|meesho\.com|shopify\.com|myshopify\.com|etsy\.com|aliexpress\.com|temu\.com|ebay\.com|walmart\.com|target\.com)\b/i,
+        /\/dp\/[a-z0-9]{8,12}\b/i,
+        /#(?:amazonfinds|amazonmusthaves|tiktokmademebuyit|affiliatelink|affiliate|commissionsearned|dailydeals|deals|flashsale|shopnow|giftideas|noveltygift)\b/i,
+        /\b(?:novelty gift|great gift for|perfect gift for|gift for .+ lovers|shop now|buy now|order now|add to cart|promo code|discount code|coupon code|limited time deal|flash sale|affiliate link|paid link|commission earned|link in bio to buy)\b/i,
+        /\b(?:www\.)?[a-z0-9-]+\.(?:net|com|shop|store)\b.*\b(?:gift|mug|shirt|hoodie|bra|deal|sale|shop|store|cart)\b/i
+    ];
+
+    const spamAuthorPatterns = [
+        /\b(?:deals|dailydeals|shop|store|boutique|coupon|coupons|discounts?|bargain|finds|mart|mall|outlet|merch|gifts?)\b/i
+    ];
+
+    return (
+        spamTextPatterns.some(pattern => pattern.test(combinedText)) ||
+        spamAuthorPatterns.some(pattern => pattern.test(combinedAuthor))
+    );
+}
+
+
 function isSafeSocialVideo(item) {
 
     if (!item || typeof item !== "object") {
@@ -2729,6 +2773,26 @@ if (
 if (isBlockedCreator(item)) {
     return false;
 }
+
+
+    const commercialCheckText = [
+    item.title,
+    item.description,
+    item.caption,
+    item.originalPostUrl,
+    Array.isArray(item.tags) ? item.tags.join(" ") : ""
+].filter(Boolean).join(" ");
+
+const commercialAuthorMeta = [
+    item.creatorName,
+    item.creatorHandle,
+    item.creatorId
+].filter(Boolean).join(" ");
+
+if (isCommercialSpamText(commercialCheckText, commercialAuthorMeta)) {
+    return false;
+}
+
 
    const metadata = [
     item.title,
@@ -2772,7 +2836,16 @@ function containsBlueskyJunk(
             .replace(/\s+/g, " ")
             .trim();
 
+const blueskyAuthorMeta = [
+    post?.author?.handle,
+    post?.author?.displayName
+].filter(Boolean).join(" ");
 
+if (isCommercialSpamText(value, blueskyAuthorMeta)) {
+    return true;
+}
+
+    
     const corporateAnnouncementPatterns = [
     /\b(?:advisory|security|technology)\s+solutions\s+(?:director|officer|manager|lead)\b.{0,120}\b(?:talks? with|speaks? with|joins?)\b/i,
 
@@ -12313,16 +12386,20 @@ hasMore:
     return;
 }
 
-                                if (req.method === "GET" && pathname === "/api/feed/v2") {
+if (req.method === "GET" && pathname === "/api/feed/v2") {
     const rawCountry = cleanText(
         requestUrl.searchParams.get("country")
     ).toUpperCase();
 
-    const country =
-        rawCountry === "GLOBAL"
-            ? "GLOBAL"
-            : (/^[A-Z]{2}$/.test(rawCountry) ? rawCountry : "GLOBAL");
+    if (!/^[A-Z]{2}$/.test(rawCountry)) {
+        sendJson(res, 400, {
+            status: "error",
+            error: "Valid 2-letter ISO country code is required"
+        });
+        return;
+    }
 
+    const country = rawCountry;
     markCountryActive(country);
 
     const limit = Math.min(
@@ -12335,118 +12412,96 @@ hasMore:
         Number.isFinite(rawCursor) && rawCursor > 0 ? rawCursor : null;
 
     const queryCatalogByCountry = async (targetCountry, maxDocs) => {
-    const combined = [
-        ...(indexedCatalogMemory.get(targetCountry) || []),
-        ...(getWarmSocialCacheEntry(targetCountry)?.videos || [])
-    ].filter(isSafeSocialVideo);
-
-    const unique = new Map();
-    for (const item of combined) {
-        const id =
-            cleanText(item?.uniqueId || item?.id) ||
-            cleanText(item?.videoUrl);
-        if (!id || unique.has(id)) continue;
-
-        const ts = safeNumber(item?.publishedAt);
-        if (cursor !== null && ts >= cursor) continue;
-
-        unique.set(id, item);
-    }
-
-    const fromMemory = Array.from(unique.values())
-        .sort((a, b) => safeNumber(b?.publishedAt) - safeNumber(a?.publishedAt))
-        .slice(0, maxDocs);
-
-    if (fromMemory.length > 0) {
-        return fromMemory;
-    }
-
-    if (pgPool) {
-        try {
-            const sql = cursor !== null
-                ? `
-                    SELECT payload
-                    FROM indexed_videos
-                    WHERE country = $1 AND published_at < $2
-                    ORDER BY published_at DESC
-                    LIMIT $3
-                  `
-                : `
-                    SELECT payload
-                    FROM indexed_videos
-                    WHERE country = $1
-                    ORDER BY published_at DESC
-                    LIMIT $2
-                  `;
-            const params = cursor !== null
-                ? [targetCountry, cursor, maxDocs]
-                : [targetCountry, maxDocs];
-
-            const { rows } = await pgPool.query(sql, params);
-            const fromPg = rows
-                .map(row => row.payload)
-                .filter(isSafeSocialVideo);
-
-            if (fromPg.length > 0) {
-                if (cursor === null) {
-                    saveCatalogMemory(targetCountry, fromPg);
-                }
-                return fromPg.slice(0, maxDocs);
-            }
-        } catch (error) {
-            console.log(
-                `⚠️ FEED V2 POSTGRES READ ERROR | country=${targetCountry} |`,
-                error?.message || error
-            );
-        }
-    }
-
-    if (!USE_FIRESTORE_CATALOG || !firebaseAdminReady) return [];
-
-    let query = admin
-        .firestore()
-        .collection(INDEXED_VIDEOS_COLLECTION)
-        .where("country", "==", targetCountry)
-        .orderBy("publishedAt", "desc")
-        .limit(maxDocs);
-
-    if (cursor !== null) {
-        query = query.where("publishedAt", "<", cursor);
-    }
-
-    const snapshot = await query.get();
-    return snapshot.docs
-        .map(doc => doc.data() || {})
-        .filter(isSafeSocialVideo);
-};
-
-
-    let items = [];
-    let servedCountry = country;
-
-    try {
-        items = await queryCatalogByCountry(country, limit * 3);
-    } catch (error) {
-        console.log(
-            `⚠️ FEED V2 QUERY ERROR | country=${country} |`,
-            error?.message || error
+        const combined = [
+            ...(indexedCatalogMemory.get(targetCountry) || []),
+            ...(getWarmSocialCacheEntry(targetCountry)?.videos || [])
+        ].filter(item =>
+            isSafeSocialVideo(item) &&
+            isStrictCountryMatch(targetCountry, item)
         );
-    }
 
-    if (items.length === 0) {
-        triggerPriorityCatalogIndex(country);
+        const unique = new Map();
+        for (const item of combined) {
+            const id =
+                cleanText(item?.uniqueId || item?.id) ||
+                cleanText(item?.videoUrl);
+            if (!id || unique.has(id)) continue;
 
-        if (country !== "GLOBAL") {
+            const ts = safeNumber(item?.publishedAt);
+            if (cursor !== null && ts >= cursor) continue;
+
+            unique.set(id, item);
+        }
+
+        const fromMemory = Array.from(unique.values())
+            .sort((a, b) => safeNumber(b?.publishedAt) - safeNumber(a?.publishedAt))
+            .slice(0, maxDocs);
+
+        if (fromMemory.length > 0) {
+            return fromMemory;
+        }
+
+        if (pgPool) {
             try {
-                items = await queryCatalogByCountry("GLOBAL", limit * 3);
-                if (items.length > 0) {
-                    servedCountry = "GLOBAL";
+                const sql = cursor !== null
+                    ? `
+                        SELECT payload
+                        FROM indexed_videos
+                        WHERE country = $1 AND published_at < $2
+                        ORDER BY published_at DESC
+                        LIMIT $3
+                      `
+                    : `
+                        SELECT payload
+                        FROM indexed_videos
+                        WHERE country = $1
+                        ORDER BY published_at DESC
+                        LIMIT $2
+                      `;
+                const params = cursor !== null
+                    ? [targetCountry, cursor, maxDocs]
+                    : [targetCountry, maxDocs];
+
+                const { rows } = await pgPool.query(sql, params);
+                const fromPg = rows
+                    .map(row => row.payload)
+                    .filter(item =>
+                        isSafeSocialVideo(item) &&
+                        isStrictCountryMatch(targetCountry, item)
+                    );
+
+                if (fromPg.length > 0) {
+                    if (cursor === null) {
+                        saveCatalogMemory(targetCountry, fromPg);
+                    }
+                    return fromPg.slice(0, maxDocs);
                 }
             } catch (error) {
                 console.log(
-                    "⚠️ FEED V2 GLOBAL FALLBACK ERROR |",
+                    `⚠️ FEED V2 POSTGRES READ ERROR | country=${targetCountry} |`,
                     error?.message || error
                 );
+            }
+        }
+
+        return [];
+    };
+
+    let items = await queryCatalogByCountry(country, limit * 3);
+
+    if (items.length < limit) {
+        triggerPriorityCatalogIndex(country);
+    }
+
+    if (items.length === 0 && cursor === null) {
+        const waitMs = 6500;
+        const startedWait = Date.now();
+
+        while (Date.now() - startedWait < waitMs) {
+            await sleep(400);
+            items = await queryCatalogByCountry(country, limit * 3);
+            if (items.length > 0) {
+                break;
             }
         }
     }
@@ -12466,8 +12521,9 @@ hasMore:
         status: "success",
         source: "indexed_feed_v2",
         country,
-        servedCountry,
+        servedCountry: country,
         warming: items.length === 0,
+        retryAfterMs: items.length === 0 ? 3000 : null,
         requested: limit,
         returned: presented.length,
         nextCursor: hasMore ? oldestPublishedAt : null,
@@ -12478,6 +12534,7 @@ hasMore:
 
     return;
 }
+
 
 
                 
@@ -13256,13 +13313,38 @@ async function pruneOldIndexedVideos() {
 
 const indexedCatalogMemory = new Map();
 
+function isStrictCountryMatch(countryCode, item) {
+    const code = cleanText(countryCode || "").toUpperCase();
+    if (!/^[A-Z]{2}$/.test(code)) return false;
+
+    const creatorCtry = cleanText(item?.creatorCountry).toUpperCase();
+    const creatorConf = safeNumber(item?.creatorCountryConfidence);
+    const postConf = safeNumber(item?.countryConfidence ?? item?.countryScore);
+    const detected = cleanText(item?.detectedCountry).toUpperCase();
+
+    if (detected && detected !== code) return false;
+    if (creatorCtry && creatorCtry !== "UNKNOWN" && creatorCtry !== code) {
+        return false;
+    }
+
+    return (
+        detected === code ||
+        (creatorCtry === code && creatorConf >= 70) ||
+        postConf >= 55
+    );
+}
+
 function saveCatalogMemory(countryCode, videos = []) {
-    const code = cleanText(countryCode || "GLOBAL").toUpperCase();
+    const code = cleanText(countryCode || "").toUpperCase();
+    if (!/^[A-Z]{2}$/.test(code)) return;
+
     const existing = indexedCatalogMemory.get(code) || [];
     const byId = new Map();
 
     for (const item of [...videos, ...existing]) {
         if (!isSafeSocialVideo(item)) continue;
+        if (!isStrictCountryMatch(code, item)) continue;
+
         const id =
             cleanText(item?.uniqueId || item?.id) ||
             cleanText(item?.videoUrl);
@@ -13277,6 +13359,7 @@ function saveCatalogMemory(countryCode, videos = []) {
 
     indexedCatalogMemory.set(code, sorted);
 }
+
 
 async function runBackgroundCatalogIndex(countryCode) {
     const code = cleanText(countryCode).toUpperCase();
@@ -13306,15 +13389,21 @@ async function runBackgroundCatalogIndex(countryCode) {
 
 function triggerPriorityCatalogIndex(countryCode) {
     const code = cleanText(countryCode).toUpperCase();
-    if (!code) return;
+    if (!/^[A-Z]{2}$/.test(code)) return;
+
+    const cachedCount = (indexedCatalogMemory.get(code) || []).length;
+    const cooldownMs = cachedCount < 30
+        ? 30 * 1000
+        : PRIORITY_INDEX_COOLDOWN_MS;
 
     const now = Date.now();
     const lastRun = lastPriorityIndexAt.get(code) || 0;
-    if (now - lastRun < PRIORITY_INDEX_COOLDOWN_MS) return;
+    if (now - lastRun < cooldownMs) return;
 
     lastPriorityIndexAt.set(code, now);
     void runBackgroundCatalogIndex(code);
 }
+
 
 const activeCountries = new Map();
 const ACTIVE_COUNTRY_TTL_MS = 24 * 60 * 60 * 1000;
@@ -13369,10 +13458,11 @@ server.listen(
 );
 
 void initPostgresCatalog().finally(() => {
-    const bootCountries = (process.env.STARTUP_WARM_COUNTRIES || "GLOBAL")
+        const bootCountries = (process.env.STARTUP_WARM_COUNTRIES || "")
         .split(",")
         .map(c => cleanText(c).toUpperCase())
-        .filter(c => c === "GLOBAL" || /^[A-Z]{2}$/.test(c));
+        .filter(c => /^[A-Z]{2}$/.test(c));
+
 
     for (const code of bootCountries) {
         markCountryActive(code);
