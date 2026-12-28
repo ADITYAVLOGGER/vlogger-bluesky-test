@@ -456,7 +456,7 @@ for (const item of safeVideos) {
             refreshing:
                 existing?.refreshing ||
                 null
-        })
+        });
 
         if (typeof saveCatalogMemory === "function" && finalVideos.length > 0) {
     saveCatalogMemory(country, finalVideos);
@@ -12335,24 +12335,91 @@ hasMore:
         Number.isFinite(rawCursor) && rawCursor > 0 ? rawCursor : null;
 
     const queryCatalogByCountry = async (targetCountry, maxDocs) => {
-        if (!USE_FIRESTORE_CATALOG || !firebaseAdminReady) return [];
+    const combined = [
+        ...(indexedCatalogMemory.get(targetCountry) || []),
+        ...(getWarmSocialCacheEntry(targetCountry)?.videos || [])
+    ].filter(isSafeSocialVideo);
 
-        let query = admin
-            .firestore()
-            .collection(INDEXED_VIDEOS_COLLECTION)
-            .where("country", "==", targetCountry)
-            .orderBy("publishedAt", "desc")
-            .limit(maxDocs);
+    const unique = new Map();
+    for (const item of combined) {
+        const id =
+            cleanText(item?.uniqueId || item?.id) ||
+            cleanText(item?.videoUrl);
+        if (!id || unique.has(id)) continue;
 
-        if (cursor !== null) {
-            query = query.where("publishedAt", "<", cursor);
+        const ts = safeNumber(item?.publishedAt);
+        if (cursor !== null && ts >= cursor) continue;
+
+        unique.set(id, item);
+    }
+
+    const fromMemory = Array.from(unique.values())
+        .sort((a, b) => safeNumber(b?.publishedAt) - safeNumber(a?.publishedAt))
+        .slice(0, maxDocs);
+
+    if (fromMemory.length > 0) {
+        return fromMemory;
+    }
+
+    if (pgPool) {
+        try {
+            const sql = cursor !== null
+                ? `
+                    SELECT payload
+                    FROM indexed_videos
+                    WHERE country = $1 AND published_at < $2
+                    ORDER BY published_at DESC
+                    LIMIT $3
+                  `
+                : `
+                    SELECT payload
+                    FROM indexed_videos
+                    WHERE country = $1
+                    ORDER BY published_at DESC
+                    LIMIT $2
+                  `;
+            const params = cursor !== null
+                ? [targetCountry, cursor, maxDocs]
+                : [targetCountry, maxDocs];
+
+            const { rows } = await pgPool.query(sql, params);
+            const fromPg = rows
+                .map(row => row.payload)
+                .filter(isSafeSocialVideo);
+
+            if (fromPg.length > 0) {
+                if (cursor === null) {
+                    saveCatalogMemory(targetCountry, fromPg);
+                }
+                return fromPg.slice(0, maxDocs);
+            }
+        } catch (error) {
+            console.log(
+                `⚠️ FEED V2 POSTGRES READ ERROR | country=${targetCountry} |`,
+                error?.message || error
+            );
         }
+    }
 
-        const snapshot = await query.get();
-        return snapshot.docs
-            .map(doc => doc.data() || {})
-            .filter(isSafeSocialVideo);
-    };
+    if (!USE_FIRESTORE_CATALOG || !firebaseAdminReady) return [];
+
+    let query = admin
+        .firestore()
+        .collection(INDEXED_VIDEOS_COLLECTION)
+        .where("country", "==", targetCountry)
+        .orderBy("publishedAt", "desc")
+        .limit(maxDocs);
+
+    if (cursor !== null) {
+        query = query.where("publishedAt", "<", cursor);
+    }
+
+    const snapshot = await query.get();
+    return snapshot.docs
+        .map(doc => doc.data() || {})
+        .filter(isSafeSocialVideo);
+};
+
 
     let items = [];
     let servedCountry = country;
