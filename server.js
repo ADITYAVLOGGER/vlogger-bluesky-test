@@ -2269,38 +2269,33 @@ function getCountryQueries(countryCode) {
 
     ];
 
-        const localTags = getDynamicCountryTags(code);
+      const universalProfile = getUniversalCountryProfile(code);
+    const cityBatch = getCountryCityBatch(code, 0, 6);
+    const cityNames = (cityBatch.cities || [])
+        .map(city => cleanText(city?.name))
+        .filter(Boolean);
 
-    const selectedPhrases =
-        getRotatingCountryQueryBatch(
-            code,
-            phraseQueries,
-            4
-        );
+    const universalCandidates = [
+        ...phraseQueries,
+        universalProfile.nativeName ? `${universalProfile.nativeName} vlog` : "",
+        universalProfile.nativeName || "",
+        ...cityNames.map(city => `${city} vlog`)
+    ].filter(Boolean);
 
-    const selectedTags =
-        getRotatingCountryQueryBatch(
-            `${code}_TAGS`,
-            localTags,
-            4
-        );
-
-    const finalQueries = [
-        ...new Set([
-            ...selectedPhrases,
-            ...selectedTags
-        ])
-    ];
+    const finalQueries = getRotatingCountryQueryBatch(
+        code,
+        universalCandidates,
+        8
+    );
 
     console.log(
         `🌍 COUNTRY QUERY GENERATOR` +
         ` | country=${code}` +
-        ` | phrases=${selectedPhrases.length}` +
-        ` | hashtags=${selectedTags.length}` +
         ` | total=${finalQueries.length}`
     );
 
     return finalQueries;
+
 }
 
 
@@ -4677,6 +4672,50 @@ function getCountryDisplayName(countryCode) {
 
 
 
+const COUNTRY_LOCALE_CACHE = new Map();
+
+function getUniversalCountryProfile(countryCode) {
+    const code = cleanText(countryCode).toUpperCase();
+    if (!/^[A-Z]{2}$/.test(code)) {
+        return { code: "", englishName: "", nativeName: "", languages: [] };
+    }
+    if (COUNTRY_LOCALE_CACHE.has(code)) {
+        return COUNTRY_LOCALE_CACHE.get(code);
+    }
+
+    const englishName = getCountryDisplayName(code);
+    const languages = [];
+
+    try {
+        const maximized = new Intl.Locale(`und-${code}`).maximize();
+        if (maximized.language && maximized.language !== "und") {
+            languages.push(maximized.language.toLowerCase());
+        }
+    } catch {}
+
+    const existingLangs = COUNTRY_SIGNAL_CONFIG[code]?.languages || [];
+    for (const lang of existingLangs) {
+        const norm = cleanText(lang).toLowerCase().split("-")[0];
+        if (norm && !languages.includes(norm)) languages.push(norm);
+    }
+
+    let nativeName = "";
+    if (languages.length > 0) {
+        try {
+            const nativeDisplay = new Intl.DisplayNames([languages[0]], { type: "region" });
+            const resolved = cleanText(nativeDisplay.of(code));
+            if (resolved && resolved.toUpperCase() !== code) {
+                nativeName = resolved;
+            }
+        } catch {}
+    }
+
+    const profile = { code, englishName, nativeName, languages };
+    COUNTRY_LOCALE_CACHE.set(code, profile);
+    return profile;
+}
+
+
 const COUNTRY_SIGNAL_CONFIG_CACHE = new Map();
 
 function getCountrySignalConfig(countryCode) {
@@ -4716,50 +4755,36 @@ function getCountrySignalConfig(countryCode) {
         .replace(/[\u0300-\u036f]/g, "")
         .replace(/[^a-z0-9]/g, "");
 
-    const mergedConfig = {
+      const universalProfile = getUniversalCountryProfile(country);
 
+    const mergedConfig = {
         country: [
             ...new Set([
-                ...(Array.isArray(existing.country)
-                    ? existing.country
-                    : []),
-
+                ...(Array.isArray(existing.country) ? existing.country : []),
                 countryName.toLowerCase(),
-                compactName
+                compactName,
+                universalProfile.nativeName.toLowerCase()
             ].filter(Boolean))
         ],
-
         locations: [
             ...new Set([
-                ...(Array.isArray(existing.locations)
-                    ? existing.locations
-                    : []),
-
+                ...(Array.isArray(existing.locations) ? existing.locations : []),
                 ...databaseLocations
             ]
                 .map(value => String(value || "").trim())
-                .filter(value =>
-                    value.length >= 3 &&
-                    value.length <= 40
-                ))
+                .filter(value => value.length >= 3 && value.length <= 40))
         ],
-
         weak: [
-            ...new Set(
-                Array.isArray(existing.weak)
-                    ? existing.weak
-                    : []
-            )
+            ...new Set(Array.isArray(existing.weak) ? existing.weak : [])
         ],
-
         languages: [
-            ...new Set(
-                Array.isArray(existing.languages)
-                    ? existing.languages
-                    : []
-            )
+            ...new Set([
+                ...(Array.isArray(existing.languages) ? existing.languages : []),
+                ...universalProfile.languages
+            ].filter(Boolean))
         ]
     };
+
 
     COUNTRY_SIGNAL_CONFIG_CACHE.set(
         country,
@@ -5958,9 +5983,8 @@ creatorSeeds.set(
 // QUALITY GATE — KEEP EXISTING THRESHOLD
 // ------------------------------------------------
 
-if (
-    vlogScore < 16
-) {
+if (vlogScore < 16 && safeNumber(candidate?.countryScore) < 55) {
+
 
     debug.vlogRejected++;
 
@@ -9864,7 +9888,9 @@ creatorInstanceHost:
 
 creatorSeeds.push(candidate);
 
-if (vlogScore < 16) {
+if (vlogScore < 16 && safeNumber(candidate?.countryConfidence) < 55) {
+
+
     lowVlogScore++;
 
     console.log(
@@ -12515,7 +12541,10 @@ if (req.method === "GET" && pathname === "/api/feed/v2") {
         }, null)
         : null;
 
-    const hasMore = items.length >= limit && oldestPublishedAt !== null;
+    const hasMore =
+        oldestPublishedAt !== null &&
+        (items.length >= limit || indexingInFlight.has(country));
+
 
     sendJson(res, 200, {
         status: "success",
