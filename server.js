@@ -2813,8 +2813,6 @@ if (isCommercialSpamText(commercialCheckText, commercialAuthorMeta)) {
 ].filter(Boolean).join(" ");
 
 return !isAdultContent(metadata);
-
-    return !isAdultContent(metadata);
 }
 
 
@@ -10376,14 +10374,14 @@ const results =
     40,
     discoveryCursor.bluesky,
     cityBatch,
-            true
+            false
 ),
 
         fetchMastodonVlogs(
             country,
             40,
             discoveryCursor.mastodon,
-            true
+            false
         )
     ]);
 
@@ -12519,20 +12517,7 @@ if (req.method === "GET" && pathname === "/api/feed/v2") {
         triggerPriorityCatalogIndex(country);
     }
 
-    if (items.length === 0 && cursor === null) {
-        const waitMs = 6500;
-        const startedWait = Date.now();
-
-        while (Date.now() - startedWait < waitMs) {
-            await sleep(400);
-            items = await queryCatalogByCountry(country, limit * 3);
-            if (items.length > 0) {
-                break;
-            }
-        }
-    }
-
-    const presented = presentCatalogVideos(items, limit);
+        const presented = presentCatalogVideos(items, limit);
     const oldestPublishedAt = items.length > 0
         ? items.reduce((min, item) => {
             const ts = safeNumber(item?.publishedAt);
@@ -12541,9 +12526,8 @@ if (req.method === "GET" && pathname === "/api/feed/v2") {
         }, null)
         : null;
 
-    const hasMore =
-        oldestPublishedAt !== null &&
-        (items.length >= limit || indexingInFlight.has(country));
+    const hasMore = oldestPublishedAt !== null;
+
 
 
     sendJson(res, 200, {
@@ -13440,10 +13424,11 @@ let indexerCursor = 0;
 
 function markCountryActive(countryCode) {
     const code = cleanText(countryCode).toUpperCase();
-    if (/^[A-Z]{2}$/.test(code) || code === "GLOBAL") {
+    if (/^[A-Z]{2}$/.test(code)) {
         activeCountries.set(code, Date.now());
     }
 }
+
 
 async function runNextGlobalIndexCycle() {
     const now = Date.now();
