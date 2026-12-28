@@ -38,6 +38,107 @@ const WARM_SOCIAL_CACHE_LIMIT =
 // 🔐 FIREBASE ADMIN - SERVER SIDE ONLY
 // ============================================================
 
+const USE_FIRESTORE_CATALOG =
+    process.env.USE_FIRESTORE_CATALOG === "true";
+
+const { Pool } = require("pg");
+
+const DATABASE_URL = cleanText(process.env.DATABASE_URL || "");
+const pgPool = DATABASE_URL
+    ? new Pool({
+        connectionString: DATABASE_URL,
+        ssl: DATABASE_URL.includes("localhost")
+            ? false
+            : { rejectUnauthorized: false },
+        max: 5
+    })
+    : null;
+
+async function initPostgresCatalog() {
+    if (!pgPool) {
+        console.log("ℹ️ POSTGRES DISABLED | DATABASE_URL not set (RAM-only mode)");
+        return;
+    }
+
+    try {
+        await pgPool.query(`
+            CREATE TABLE IF NOT EXISTS indexed_videos (
+                country TEXT NOT NULL,
+                unique_id TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                published_at BIGINT NOT NULL,
+                payload JSONB NOT NULL,
+                updated_at BIGINT NOT NULL,
+                PRIMARY KEY (country, unique_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_indexed_videos_country_pub
+                ON indexed_videos (country, published_at DESC);
+        `);
+
+        const { rows } = await pgPool.query(`
+            SELECT country, payload
+            FROM indexed_videos
+            ORDER BY published_at DESC
+            LIMIT 1500
+        `);
+
+        const grouped = new Map();
+        for (const row of rows) {
+            const c = cleanText(row.country || "GLOBAL").toUpperCase();
+            if (!grouped.has(c)) grouped.set(c, []);
+            if (row.payload) grouped.get(c).push(row.payload);
+        }
+
+        for (const [country, list] of grouped.entries()) {
+            saveCatalogMemory(country, list);
+        }
+
+        console.log(
+            `🐘 POSTGRES CATALOG READY | loaded=${rows.length} | countries=${grouped.size}`
+        );
+    } catch (error) {
+        console.log(
+            "⚠️ POSTGRES INIT FAILED |",
+            error?.message || error
+        );
+    }
+}
+
+async function saveCatalogPostgres(countryCode, videos = []) {
+    if (!pgPool || !Array.isArray(videos) || videos.length === 0) return 0;
+
+    const country = cleanText(countryCode || "GLOBAL").toUpperCase();
+    const now = Date.now();
+    let saved = 0;
+
+    for (const item of videos) {
+        if (!isSafeSocialVideo(item)) continue;
+        const uniqueId = cleanText(item?.uniqueId || item?.id);
+        const videoUrl = cleanText(item?.videoUrl);
+        if (!uniqueId || !videoUrl) continue;
+
+        const publishedAt = safeNumber(item?.publishedAt) || now;
+        const provider = cleanText(item?.provider).toLowerCase() || "unknown";
+
+        await pgPool.query(
+            `
+            INSERT INTO indexed_videos (country, unique_id, provider, published_at, payload, updated_at)
+            VALUES ($1, $2, $3, $4, $5::jsonb, $6)
+            ON CONFLICT (country, unique_id)
+            DO UPDATE SET
+                published_at = EXCLUDED.published_at,
+                payload = EXCLUDED.payload,
+                updated_at = EXCLUDED.updated_at
+            `,
+            [country, uniqueId, provider, publishedAt, JSON.stringify(item), now]
+        );
+        saved++;
+    }
+
+    return saved;
+}
+
+
 let firebaseAdminReady = false;
 
 function initializeFirebaseAdmin() {
@@ -121,7 +222,8 @@ async function loadWarmDiscoveryCursors(countryCode) {
         cityOffset: 0
     };
 
-    if (!firebaseAdminReady) return fallback;
+    if (!USE_FIRESTORE_CATALOG || !firebaseAdminReady) return fallback;
+
 
     try {
 
@@ -187,7 +289,8 @@ async function saveWarmDiscoveryCursors(countryCode, cursors) {
     // Keep in-memory state even if Firestore is unavailable.
     warmDiscoveryCursors.set(country, state);
 
-    if (!firebaseAdminReady) return;
+    if (!USE_FIRESTORE_CATALOG || !firebaseAdminReady) return;
+
 
     try {
 
@@ -637,7 +740,8 @@ async function recordDiscoveredCreators(
     videos
 ) {
     if (
-        !firebaseAdminReady ||
+        !USE_FIRESTORE_CATALOG || !firebaseAdminReady ||
+
         !Array.isArray(videos) ||
         videos.length === 0
     ) {
@@ -941,7 +1045,8 @@ console.log(
 
 async function loadSavedCreators(provider, countryCode, maxCreators = 12) {
 
-    if (!firebaseAdminReady) return [];
+    if (!USE_FIRESTORE_CATALOG || !firebaseAdminReady) return [];
+
 
     try {
 
@@ -12223,7 +12328,8 @@ hasMore:
         Number.isFinite(rawCursor) && rawCursor > 0 ? rawCursor : null;
 
     const queryCatalogByCountry = async (targetCountry, maxDocs) => {
-        if (!firebaseAdminReady) return [];
+        if (!USE_FIRESTORE_CATALOG || !firebaseAdminReady) return [];
+
         let query = admin
             .firestore()
             .collection(INDEXED_VIDEOS_COLLECTION)
@@ -12955,7 +13061,8 @@ function presentCatalogVideos(items = [], limit = 15) {
 }
 
 async function upsertIndexedVideos(countryCode, videos) {
-    if (!firebaseAdminReady || !Array.isArray(videos) || videos.length === 0) {
+    if (!USE_FIRESTORE_CATALOG || !firebaseAdminReady || !Array.isArray(videos) || videos.length === 0)
+ {
         return 0;
     }
 
@@ -13034,7 +13141,22 @@ async function upsertIndexedVideos(countryCode, videos) {
 }
 
 async function pruneOldIndexedVideos() {
-    if (!firebaseAdminReady) return;
+    if (pgPool) {
+        try {
+            const cutoff = Date.now() - INDEXED_VIDEO_MAX_AGE_MS;
+            const res = await pgPool.query(
+                "DELETE FROM indexed_videos WHERE published_at < $1",
+                [cutoff]
+            );
+            if (res.rowCount > 0) {
+                console.log(`🧹 POSTGRES PRUNED | deleted=${res.rowCount}`);
+            }
+        } catch (error) {
+            console.log("⚠️ POSTGRES PRUNE ERROR |", error?.message || error);
+        }
+    }
+
+    if (!USE_FIRESTORE_CATALOG || !firebaseAdminReady) return;
     try {
         const cutoff = Date.now() - INDEXED_VIDEO_MAX_AGE_MS;
         const db = admin.firestore();
@@ -13057,6 +13179,31 @@ async function pruneOldIndexedVideos() {
     }
 }
 
+
+const indexedCatalogMemory = new Map();
+
+function saveCatalogMemory(countryCode, videos = []) {
+    const code = cleanText(countryCode || "GLOBAL").toUpperCase();
+    const existing = indexedCatalogMemory.get(code) || [];
+    const byId = new Map();
+
+    for (const item of [...videos, ...existing]) {
+        if (!isSafeSocialVideo(item)) continue;
+        const id =
+            cleanText(item?.uniqueId || item?.id) ||
+            cleanText(item?.videoUrl);
+        if (id && !byId.has(id)) {
+            byId.set(id, item);
+        }
+    }
+
+    const sorted = Array.from(byId.values())
+        .sort((a, b) => safeNumber(b?.publishedAt) - safeNumber(a?.publishedAt))
+        .slice(0, 500);
+
+    indexedCatalogMemory.set(code, sorted);
+}
+
 async function runBackgroundCatalogIndex(countryCode) {
     const code = cleanText(countryCode).toUpperCase();
     if (!code || indexingInFlight.has(code)) return;
@@ -13064,6 +13211,10 @@ async function runBackgroundCatalogIndex(countryCode) {
     indexingInFlight.add(code);
     try {
         const built = await buildWarmSocialFeed(code);
+        saveCatalogMemory(code, built);
+        void saveCatalogPostgres(code, built).catch(err => {
+            console.log("⚠️ POSTGRES SAVE FAILED |", err?.message || err);
+        });
         const saved = await upsertIndexedVideos(code, built);
         console.log(
             `📦 INDEXER DONE | country=${code} | built=${built.length} | saved=${saved}`
@@ -13077,6 +13228,7 @@ async function runBackgroundCatalogIndex(countryCode) {
         indexingInFlight.delete(code);
     }
 }
+
 
 function triggerPriorityCatalogIndex(countryCode) {
     const code = cleanText(countryCode).toUpperCase();
@@ -13142,15 +13294,18 @@ server.listen(
     }
 );
 
-const bootCountries = (process.env.STARTUP_WARM_COUNTRIES || "GLOBAL")
-    .split(",")
-    .map(c => cleanText(c).toUpperCase())
-    .filter(c => c === "GLOBAL" || /^[A-Z]{2}$/.test(c));
+void initPostgresCatalog().finally(() => {
+    const bootCountries = (process.env.STARTUP_WARM_COUNTRIES || "GLOBAL")
+        .split(",")
+        .map(c => cleanText(c).toUpperCase())
+        .filter(c => c === "GLOBAL" || /^[A-Z]{2}$/.test(c));
 
-for (const code of bootCountries) {
-    markCountryActive(code);
-    void runBackgroundCatalogIndex(code);
-}
+    for (const code of bootCountries) {
+        markCountryActive(code);
+        void runBackgroundCatalogIndex(code);
+    }
+});
+
 // ============================================================
 // START SERVER
 // ============================================================
