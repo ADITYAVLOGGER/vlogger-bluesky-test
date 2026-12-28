@@ -465,9 +465,6 @@ if (typeof saveCatalogPostgres === "function" && finalVideos.length > 0) {
     void saveCatalogPostgres(country, finalVideos).catch(() => {});
 }
 
-        
-    );
-
 
     console.log(
         `🔥 WARM CACHE SAVED` +
