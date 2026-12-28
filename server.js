@@ -456,7 +456,7 @@ for (const item of safeVideos) {
             refreshing:
                 existing?.refreshing ||
                 null
-        }
+        })
 
         if (typeof saveCatalogMemory === "function" && finalVideos.length > 0) {
     saveCatalogMemory(country, finalVideos);
