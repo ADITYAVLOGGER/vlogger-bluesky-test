@@ -2212,10 +2212,11 @@ function getCountryQueries(countryCode) {
                 "daily routine",
                 "morning routine",
                 "lifestyle vlog",
-                "#dailyvlog",
-                "#minivlog",
-                "#dayinmylife",
-                "#travelvlog"
+                "weekend vlog",
+"city walk vlog",
+"food vlog",
+"lifestyle daily"
+
             ],
             8
         );
@@ -7883,7 +7884,7 @@ if (
     ];
 
     const windowSize = Math.min(
-        16,
+        8,
         uniqueTags.length
     );
 
