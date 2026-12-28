@@ -457,6 +457,15 @@ for (const item of safeVideos) {
                 existing?.refreshing ||
                 null
         }
+
+        if (typeof saveCatalogMemory === "function" && finalVideos.length > 0) {
+    saveCatalogMemory(country, finalVideos);
+}
+if (typeof saveCatalogPostgres === "function" && finalVideos.length > 0) {
+    void saveCatalogPostgres(country, finalVideos).catch(() => {});
+}
+
+        
     );
 
 
@@ -5357,7 +5366,7 @@ const cityQueries =
         : getDynamicCityQueries(
     countryCode,
     cityBatch,
-    3
+    1
 );
 
 
@@ -10223,7 +10232,7 @@ async function buildWarmSocialFeed(
     await loadWarmDiscoveryCursors(country);
 
 
-const CITY_BATCH_SIZE = 6;
+const CITY_BATCH_SIZE = 2;
 
 const cityBatch =
     country !== "GLOBAL"
