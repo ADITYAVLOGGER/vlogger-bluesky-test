@@ -2270,7 +2270,9 @@ function getCountryQueries(countryCode) {
     ];
 
       const universalProfile = getUniversalCountryProfile(code);
-    const cityBatch = getCountryCityBatch(code, 0, 6);
+    const dynamicOffset = Math.floor(Date.now() / (10 * 60 * 1000)) * 6;
+    const cityBatch = getCountryCityBatch(code, dynamicOffset, 6);
+
     const cityNames = (cityBatch.cities || [])
         .map(city => cleanText(city?.name))
         .filter(Boolean);
@@ -12435,43 +12437,49 @@ if (req.method === "GET" && pathname === "/api/feed/v2") {
     const cursor =
         Number.isFinite(rawCursor) && rawCursor > 0 ? rawCursor : null;
 
-    const queryCatalogByCountry = async (targetCountry, maxDocs) => {
-        const combined = [
-            ...(indexedCatalogMemory.get(targetCountry) || []),
-            ...(getWarmSocialCacheEntry(targetCountry)?.videos || [])
-        ].filter(item =>
-            isSafeSocialVideo(item) &&
-            isStrictCountryMatch(targetCountry, item)
-        );
+        const excludeIds = new Set(
+        cleanText(requestUrl.searchParams.get("excludeIds") || "")
+            .split(",")
+            .map(id => cleanText(id))
+            .filter(Boolean)
+            .slice(0, 60)
+    );
 
+
+      const queryCatalogByCountry = async (targetCountry, maxDocs) => {
         const unique = new Map();
-        for (const item of combined) {
+
+        const addCandidate = item => {
+            if (!isSafeSocialVideo(item) || !isStrictCountryMatch(targetCountry, item)) {
+                return;
+            }
             const id =
                 cleanText(item?.uniqueId || item?.id) ||
                 cleanText(item?.videoUrl);
-            if (!id || unique.has(id)) continue;
+            if (!id || unique.has(id)) return;
+            if (excludeIds.has(id)) return;
+
 
             const ts = safeNumber(item?.publishedAt);
-            if (cursor !== null && ts >= cursor) continue;
+            if (cursor !== null && ts > cursor) return;
 
             unique.set(id, item);
+        };
+
+        for (const item of indexedCatalogMemory.get(targetCountry) || []) {
+            addCandidate(item);
+        }
+        for (const item of getWarmSocialCacheEntry(targetCountry)?.videos || []) {
+            addCandidate(item);
         }
 
-        const fromMemory = Array.from(unique.values())
-            .sort((a, b) => safeNumber(b?.publishedAt) - safeNumber(a?.publishedAt))
-            .slice(0, maxDocs);
-
-        if (fromMemory.length > 0) {
-            return fromMemory;
-        }
-
-        if (pgPool) {
+        if (unique.size < maxDocs && pgPool) {
             try {
                 const sql = cursor !== null
                     ? `
                         SELECT payload
                         FROM indexed_videos
-                        WHERE country = $1 AND published_at < $2
+                        WHERE country = $1 AND published_at <= $2
                         ORDER BY published_at DESC
                         LIMIT $3
                       `
@@ -12483,22 +12491,20 @@ if (req.method === "GET" && pathname === "/api/feed/v2") {
                         LIMIT $2
                       `;
                 const params = cursor !== null
-                    ? [targetCountry, cursor, maxDocs]
-                    : [targetCountry, maxDocs];
+                    ? [targetCountry, cursor, maxDocs * 2]
+                    : [targetCountry, maxDocs * 2];
 
                 const { rows } = await pgPool.query(sql, params);
-                const fromPg = rows
-                    .map(row => row.payload)
-                    .filter(item =>
-                        isSafeSocialVideo(item) &&
-                        isStrictCountryMatch(targetCountry, item)
-                    );
-
-                if (fromPg.length > 0) {
-                    if (cursor === null) {
-                        saveCatalogMemory(targetCountry, fromPg);
+                const fromPg = [];
+                for (const row of rows) {
+                    if (row?.payload) {
+                        fromPg.push(row.payload);
+                        addCandidate(row.payload);
                     }
-                    return fromPg.slice(0, maxDocs);
+                }
+
+                if (fromPg.length > 0 && cursor === null) {
+                    saveCatalogMemory(targetCountry, fromPg);
                 }
             } catch (error) {
                 console.log(
@@ -12508,8 +12514,11 @@ if (req.method === "GET" && pathname === "/api/feed/v2") {
             }
         }
 
-        return [];
+        return Array.from(unique.values())
+            .sort((a, b) => safeNumber(b?.publishedAt) - safeNumber(a?.publishedAt))
+            .slice(0, maxDocs);
     };
+
 
     let items = await queryCatalogByCountry(country, limit * 3);
 
@@ -12518,15 +12527,25 @@ if (req.method === "GET" && pathname === "/api/feed/v2") {
     }
 
         const presented = presentCatalogVideos(items, limit);
-    const oldestPublishedAt = items.length > 0
-        ? items.reduce((min, item) => {
+    const oldestPublishedAt = presented.length > 0
+        ? presented.reduce((min, item) => {
             const ts = safeNumber(item?.publishedAt);
             if (ts <= 0) return min;
             return min === null ? ts : Math.min(min, ts);
         }, null)
         : null;
 
-    const hasMore = oldestPublishedAt !== null;
+    const remainingOlder = oldestPublishedAt !== null
+        ? items.some(item => {
+            const ts = safeNumber(item?.publishedAt);
+            return ts > 0 && ts < oldestPublishedAt;
+        })
+        : false;
+
+    const hasMore =
+        oldestPublishedAt !== null &&
+        (remainingOlder || items.length >= limit);
+
 
 
 
@@ -12540,6 +12559,12 @@ if (req.method === "GET" && pathname === "/api/feed/v2") {
         requested: limit,
         returned: presented.length,
         nextCursor: hasMore ? oldestPublishedAt : null,
+         boundaryIds: hasMore
+            ? presented
+                .filter(item => safeNumber(item?.publishedAt) === oldestPublishedAt)
+                .map(item => cleanText(item?.uniqueId || item?.id))
+                .filter(Boolean)
+            : [],
         hasMore,
         timeMs: Date.now() - startedAt,
         videos: presented
@@ -13115,7 +13140,8 @@ async function warmSocialFeedsOnStartup() {
 // ============================================================
 
 const INDEXED_VIDEOS_COLLECTION = "indexed_videos";
-const INDEXED_VIDEO_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+const INDEXED_VIDEO_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+
 const INDEXER_INTERVAL_MS = 10 * 60 * 1000;
 const PRIORITY_INDEX_COOLDOWN_MS = 5 * 60 * 1000;
 
