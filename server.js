@@ -1693,7 +1693,8 @@ function decodeBlueskyCursor(cursor) {
 
 async function searchPosts(
     query,
-    until = null
+    until = null,
+    lang = ""
 ) {
 
     const params = {
@@ -1701,6 +1702,12 @@ async function searchPosts(
         sort: "latest",
         limit: SEARCH_LIMIT
     };
+
+    const safeLang = cleanText(lang).toLowerCase();
+    if (/^[a-z]{2,3}$/.test(safeLang) && safeLang !== "en") {
+        params.lang = safeLang;
+    }
+
 
 
     /*
@@ -4715,6 +4722,78 @@ function getUniversalCountryProfile(countryCode) {
     return profile;
 }
 
+function getCountryTldSuffixes(countryCode) {
+    const code = cleanText(countryCode).toLowerCase();
+    if (!/^[a-z]{2}$/.test(code)) return [];
+    if (code === "gb") return [".uk", ".gb"];
+    return [`.${code}`];
+}
+
+function hasMatchingCountryHandleTld(handleOrAcct, countryCode) {
+    const clean = cleanText(handleOrAcct)
+        .toLowerCase()
+        .replace(/^@/, "")
+        .split("@")
+        .pop();
+    if (!clean || !clean.includes(".")) return false;
+
+    const suffixes = getCountryTldSuffixes(countryCode);
+    return suffixes.some(suffix => clean.endsWith(suffix));
+}
+
+function buildUniversalDiscoveryPlan(countryCode, cityOffset = 0) {
+    const profile = getUniversalCountryProfile(countryCode);
+    if (!profile.code) {
+        return { blueskySearches: [], mastodonTags: [], nextCityOffset: 0 };
+    }
+
+    const cityBatch = getCountryCityBatch(profile.code, cityOffset, 4);
+    const cities = (cityBatch.cities || [])
+        .map(city => cleanText(city?.name))
+        .filter(Boolean);
+
+    const primaryLang = profile.languages[0] || "";
+    const skipLangFilter = primaryLang === "en";
+
+    const blueskySearches = [
+        { q: `${profile.englishName} vlog`, lang: "" },
+        ...(profile.nativeName
+            ? [{ q: profile.nativeName, lang: skipLangFilter ? "" : primaryLang }]
+            : []),
+        ...cities.slice(0, 3).map(city => ({
+            q: `${city} vlog`,
+            lang: ""
+        })),
+        ...(!skipLangFilter && primaryLang
+            ? [{ q: "vlog", lang: primaryLang }]
+            : [])
+    ];
+
+    const slug = value =>
+        cleanText(value)
+            .toLowerCase()
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .replace(/[^a-z0-9]/g, "");
+
+    const countrySlug = slug(profile.englishName);
+    const mastodonTags = [
+        ...new Set(
+            [
+                countrySlug,
+                countrySlug ? `${countrySlug}vlog` : "",
+                ...cities.map(slug)
+            ].filter(tag => tag.length >= 3)
+        )
+    ].slice(0, 6);
+
+    return {
+        blueskySearches,
+        mastodonTags,
+        nextCityOffset: cityBatch.nextOffset
+    };
+}
+
 
 const COUNTRY_SIGNAL_CONFIG_CACHE = new Map();
 
@@ -4777,12 +4856,15 @@ function getCountrySignalConfig(countryCode) {
         weak: [
             ...new Set(Array.isArray(existing.weak) ? existing.weak : [])
         ],
-        languages: [
+    languages: [
             ...new Set([
                 ...(Array.isArray(existing.languages) ? existing.languages : []),
                 ...universalProfile.languages
-            ].filter(Boolean))
+            ]
+                .map(lang => cleanText(lang).toLowerCase())
+                .filter(lang => lang && lang !== "en"))
         ]
+
     };
 
 
@@ -5257,6 +5339,17 @@ const hasVerifiedSavedCreatorCountry =
     savedCreatorCountry ===
         cleanText(countryCode).toUpperCase() &&
     savedCreatorConfidence >= 70;
+
+const normalizedTargetCountry =
+    cleanText(countryCode).toUpperCase();
+
+const hasHandleTldMatch =
+    /^[A-Z]{2}$/.test(normalizedTargetCountry) &&
+    hasMatchingCountryHandleTld(
+        author?.handle,
+        normalizedTargetCountry
+    );
+
     
     const languages =
         Array.isArray(
@@ -5321,15 +5414,16 @@ const hasVerifiedSavedCreatorCountry =
                 author?.avatar
             ) ||
             null,
-        creatorCountry:
-    hasVerifiedSavedCreatorCountry
-        ? savedCreatorCountry
-        : "UNKNOWN",
+                creatorCountry:
+            hasVerifiedSavedCreatorCountry || hasHandleTldMatch
+                ? normalizedTargetCountry
+                : "UNKNOWN",
 
-creatorCountryConfidence:
-    hasVerifiedSavedCreatorCountry
-        ? savedCreatorConfidence
-        : 0,
+        creatorCountryConfidence:
+            hasVerifiedSavedCreatorCountry
+                ? Math.max(savedCreatorConfidence, hasHandleTldMatch ? 85 : 0)
+                : (hasHandleTldMatch ? 85 : 0),
+
 
         // ----------------------------------------------------
         // ORIGINAL SOURCE
@@ -5688,11 +5782,28 @@ if (isNewCityQuery) {
         : untilMap[query];
 
 
+        const universalProfile = getUniversalCountryProfile(countryCode);
+        const primaryLang = universalProfile.languages[0] || "";
+        const isNativeOrGenericQuery =
+            primaryLang &&
+            primaryLang !== "en" &&
+            (
+                query.toLowerCase() === "vlog" ||
+                (
+                    universalProfile.nativeName &&
+                    query.toLowerCase().includes(
+                        universalProfile.nativeName.toLowerCase()
+                    )
+                )
+            );
+
         const search =
             await searchPosts(
                 query,
-                queryUntil
+                queryUntil,
+                isNativeOrGenericQuery ? primaryLang : ""
             );
+
 
 
         // ====================================================
@@ -7979,6 +8090,20 @@ if (
     const localTags =
         MASTODON_HASHTAGS[country] || [];
 
+        const dynamicCityOffset = Math.floor(Date.now() / (10 * 60 * 1000)) * 4;
+    const universalPlan = buildUniversalDiscoveryPlan(country, dynamicCityOffset);
+    const mergedTags = [
+        ...new Set([
+            ...localTags,
+            ...(universalPlan.mastodonTags || [])
+        ])
+    ];
+
+    if (mergedTags.length > 0) {
+        return mergedTags.slice(0, 8);
+    }
+
+
 
     if (localTags.length > 0) {
 
@@ -9622,6 +9747,23 @@ const creatorCountryConfidence =
             ? savedCreatorCountryConfidence
             : 0
     );
+
+            const mastodonHandleTldMatch =
+    /^[A-Z]{2}$/.test(country) &&
+    (
+        hasMatchingCountryHandleTld(status?.account?.acct, country) ||
+        hasMatchingCountryHandleTld(status?._instanceHost, country)
+    );
+
+const creatorCountryConfidence =
+    Math.max(
+        profileCreatorCountryConfidence,
+        hasVerifiedSavedCreatorCountry
+            ? savedCreatorCountryConfidence
+            : 0,
+        mastodonHandleTldMatch ? 85 : 0
+    );
+
 
 // 4. Actual vlog post country confidence
 const postCountryConfidence =
