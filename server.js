@@ -9740,14 +9740,6 @@ const hasVerifiedSavedCreatorCountry =
     savedCreatorCountryConfidence >= 70;
 
 // 3. Keep strongest verified creator evidence
-const creatorCountryConfidence =
-    Math.max(
-        profileCreatorCountryConfidence,
-        hasVerifiedSavedCreatorCountry
-            ? savedCreatorCountryConfidence
-            : 0
-    );
-
             const mastodonHandleTldMatch =
     /^[A-Z]{2}$/.test(country) &&
     (
